@@ -1,0 +1,2057 @@
+import 'dart:math' as math;
+
+import '../data/balance_data.dart';
+import '../data/countries_data.dart';
+import 'events.dart';
+
+enum Skill { career, discipline, literacy, initiative, network, charisma, resilience }
+
+extension SkillInfo on Skill {
+  String get ruName => switch (this) {
+        Skill.career => 'Карьера',
+        Skill.discipline => 'Дисциплина',
+        Skill.literacy => 'Финграмотность',
+        Skill.initiative => 'Инициативность',
+        Skill.network => 'Связи',
+        Skill.charisma => 'Харизма',
+        Skill.resilience => 'Устойчивость',
+      };
+  String get icon => switch (this) {
+        Skill.career => '📈',
+        Skill.discipline => '🧘',
+        Skill.literacy => '📚',
+        Skill.initiative => '🚀',
+        Skill.network => '🤝',
+        Skill.charisma => '✨',
+        Skill.resilience => '🫀',
+      };
+}
+
+enum Gender { male, female }
+
+extension GenderInfo on Gender {
+  String get ruName => this == Gender.male ? 'Мужчина' : 'Женщина';
+  String get icon => this == Gender.male ? '👨' : '👩';
+}
+
+/// Конверты целей (механики v3, режим «Расширенные финансы»).
+enum EnvelopeGoal { reserve, vacation, purchase, pension }
+
+extension EnvelopeGoalInfo on EnvelopeGoal {
+  String get ruName => switch (this) {
+        EnvelopeGoal.reserve => 'Подушка',
+        EnvelopeGoal.vacation => 'Отпуск',
+        EnvelopeGoal.purchase => 'Покупка',
+        EnvelopeGoal.pension => 'Пенсия',
+      };
+  String get hint => switch (this) {
+        EnvelopeGoal.reserve => 'Недоступно для обычных трат · идёт в подушку и рейтинг',
+        EnvelopeGoal.vacation => 'Отпуск оплачивается отсюда и из наличных',
+        EnvelopeGoal.purchase => 'Крупная покупка — цель ждёт свой модуль',
+        EnvelopeGoal.pension => 'Пенсионные накопления — вывод ждёт свой модуль',
+      };
+}
+
+/// Виды страхования (механики v3): здоровье, жильё, авто, жизнь.
+enum InsuranceKind { health, home, auto, life }
+
+extension InsuranceKindInfo on InsuranceKind {
+  String get ruName => switch (this) {
+        InsuranceKind.health => 'Здоровье',
+        InsuranceKind.home => 'Жильё',
+        InsuranceKind.auto => 'Авто',
+        InsuranceKind.life => 'Жизнь',
+      };
+  String get hint => switch (this) {
+        InsuranceKind.health => 'Медицинские счета и лечение',
+        InsuranceKind.home => 'Протечки, ремонт и порча жилья',
+        InsuranceKind.auto => 'ДТП и ремонт автомобиля',
+        InsuranceKind.life => 'Тяжёлая болезнь и критический случай',
+      };
+}
+
+class GameLogEntry {
+  final int month;
+  final String text;
+  final String kind; // 'income' | 'expense' | 'action' | 'event' | 'milestone' | 'info'
+  GameLogEntry(this.month, this.text, this.kind);
+}
+
+class EventChoice {
+  final String label;
+  final String? hint;
+  final void Function(GameState g) apply;
+  final String? result;
+  const EventChoice(this.label, this.apply, {this.hint, this.result});
+}
+
+class GameEvent {
+  final String id;
+  final String title;
+  final String text;
+  final List<EventChoice> choices;
+  const GameEvent({
+    required this.id,
+    required this.title,
+    required this.text,
+    required this.choices,
+  });
+}
+
+/// Решение банка по заявке на кредит (DTI — только потреб. долг и кредиты банка).
+class LoanOffer {
+  final double amount;
+  final bool approved;
+  final double rate; // % годовых (0, если отказ)
+  final double dtiAfter; // долговая нагрузка после кредита (доля годового дохода)
+  final double maxDti; // лимит банка с учётом связей и харизмы
+  final String reason;
+  const LoanOffer({
+    required this.amount,
+    required this.approved,
+    required this.rate,
+    required this.dtiAfter,
+    required this.maxDti,
+    required this.reason,
+  });
+}
+
+const int kMonthsTarget = 24;
+
+/// [startingSkills] — стартовое распределение навыков (например, {Skill.career: 1.5}).
+/// Шаг — [Balance.startSkillStep] (0.5), суммарно не более
+/// [Balance.startSkillPoints] × [Balance.startSkillStep] (20 очков = 10.0 уровней).
+GameState newGame(Country country,
+        {Gender gender = Gender.male,
+        int? seed,
+        bool expanded = false,
+        Map<Skill, double>? startingSkills}) =>
+    GameState._(country, gender, seed ?? 42, expanded, startingSkills ?? const {});
+
+class GameState {
+  final Country c;
+  final Gender gender;
+  final int seed;
+  final math.Random rng;
+  int monthsTarget = Balance.monthsTarget;
+
+  /// Режим «Расширенные финансы» (механики v3). Классика (false) — по умолчанию,
+  /// старые формулы и обработчики не меняются.
+  final bool expanded;
+  final int rulesetVersion = Balance.rulesetVersion;
+  String get mode => expanded ? 'expanded' : 'classic';
+
+  /// Месяцев прожито (каждая получка — месяц).
+  int month = 0;
+
+  /// Лимит действий в текущем месяце (обновляется на каждой получке).
+  int actionsLeft = Balance.actionsPerMonth;
+
+  double cash = 0;
+  double deposit = 0;
+  double stocks = 0;
+  double gold = 0; // валюта/золото — защитный актив, номинал в местной валюте
+  double consumerDebt = 0; // долги из событий/рассрочек
+  double bankLoan = 0; // кредит в банке
+  double bankRate = 0; // ставка по кредиту банка (средневзвешенная), % годовых
+  double mortgageDebt = 0;
+  double homeValue = 0;
+  double rentalValue = 0;
+  double businessValue = 0;
+  bool ownsHome = false;
+  int charityTurns = 0; // сколько ходов ещё действует «благотворительность» (2 кубика)
+  List<int>? lastDicePair; // два кубика, если действует благотворительность
+
+  /// Оклад до налогов (брутто). [monthlyIncome] — нетто на руки после прогрессии.
+  double grossIncome = 0;
+
+  /// Нетто-оклад на руки (после НДФЛ-прогрессии).
+  double monthlyIncome = 0;
+
+  /// База налоговых брекетов — стартовый брутто-оклад (не индексируется: холодная прогрессия).
+  double bracketBase = 0;
+
+  double baseExpenses = 0; // без аренды (еда, транспорт, коммуналка, медицина)
+  double rentMonthly = 0; // аренда жилья (если нет своего)
+
+  late Map<Skill, double> skills;
+
+  // Доп. эффекты событий
+  double depositBonus = 0; // + п.п. к ставке вклада
+
+  // ---------- Механики v3: «Расширенные финансы» ----------
+  /// Кредитный рейтинг 0…100 (старт 55): оплаты и дисциплина растят, просрочка бьёт на −8;
+  /// влияет на лимит карты и ставку банковских офферов.
+  double creditRating = Balance.ratingStart;
+
+  /// Долг по кредитной карте: 0% при полном погашении до первой получки,
+  /// иначе 32% годовых на остаток и минимальный платёж 5%.
+  double cardDebt = 0;
+
+  /// Микрозаём (МФО): до 25% оклада одним займом, 240% годовых (20%/мес),
+  /// гасится на ближайшей получке; невыплата остаётся долгом.
+  double microLoan = 0;
+
+  /// Неоплаченные счета — долг, а не исчезнувший расход. Копятся до погашения из наличных.
+  double unpaidBills = 0;
+
+  /// Конверты целей: деньги отложены из наличных и не видны обычным тратам.
+  final Map<EnvelopeGoal, double> envelopes = {for (final goal in EnvelopeGoal.values) goal: 0.0};
+
+  /// Автоправила на получке: 10% оклада в подушку; до 5% во вклад, оставляя расходы.
+  bool autoReserve = false;
+  bool autoInvest = false;
+
+  /// Подписки: 0 (выкл) или subscriptionPct % оклада в месяц.
+  double subscriptionPct = 0;
+
+  /// Активные полисы страхования.
+  final Set<InsuranceKind> insurancePolicies = {};
+
+  /// Просрочки: всего месяцев с неплатёжками и подряд (банкротство — 2 подряд).
+  int arrearsMonthsTotal = 0;
+
+  /// Месяцев подряд без просрочек (цель свободы в расширенном режиме — 3).
+  int stableMonths = 0;
+
+  /// Отчёт за последний закрытый месяц (P&L, платежи, автопереводы).
+  int lastReportMonth = -1;
+  double lastIncome = 0, lastSalary = 0, lastPassive = 0;
+  double lastChargedCosts = 0, lastInterest = 0, lastDebtPaid = 0, lastUnpaid = 0, lastAutoTransfers = 0;
+  final Set<String> _claims = {};
+  final Set<String> _missedThisMonth = {};
+
+  // ---------- Механики v2 ----------
+  /// Стресс/здоровье 0…100. Выше порога — выгорание: доход −20% на 2 месяца.
+  double stress = Balance.stressStart;
+  int burnoutMonths = 0;
+
+  /// Индекс «твёрдой валюты» (золото/валюта растут вместе с ним).
+  double fxIndex = 1.0;
+
+  /// Дефлятор CPI: реальные величины = номинальные / cpi.
+  double cpi = 1.0;
+
+  /// Месячный коэффициент спроса на бизнес (риск активов, σ = 20%).
+  double businessDemandFactor = 1.0;
+
+  int lastRaiseMonth = -999;
+  int lastCharityMonth = -999;
+
+  /// Просрочки обязательных платежей подряд (2 → банкротство).
+  int overdueMonths = 0;
+
+  // Статистика для «качества решений» в балле.
+  double _flowSum = 0;
+  double _incomeSum = 0;
+  int _evaluatedMonths = 0;
+  int _negativeFlowMonths = 0;
+  int _idleCashMonths = 0;
+  double peakDti = 0;
+
+  bool finished = false;
+  bool freedom = false;
+  bool bankrupt = false;
+  String finishReason = '';
+
+  final List<GameLogEntry> log = [];
+  final List<String> _recentEvents = [];
+
+  // Доска
+  int boardPos = 0;
+  int? lastDice;
+  int boardTurns = 0;
+  GameEvent? boardCard; // карточка клетки (событие/сделка/рынок/трата)
+
+  double totalInterestEarned = 0;
+  double totalBorrowed = 0;
+  int goodDecisions = 0;
+  int badDecisions = 0;
+  int studyCount = 0;
+
+  GameState._(this.c, this.gender, this.seed, this.expanded, Map<Skill, double> startingSkills) : rng = math.Random(seed) {
+    cash = c.startingCash;
+    consumerDebt = c.startingDebt;
+    monthlyIncome = c.netIncome * genderIncomeFactor;
+    final baseTax = (c.taxRate / 100).clamp(0.0, 1.0).toDouble();
+    grossIncome = baseTax >= 0.99 ? monthlyIncome : monthlyIncome / (1 - baseTax);
+    bracketBase = grossIncome;
+    _recalcNet();
+    // Обязательные расходы = доля β страны от фактического стартового оклада:
+    // у женщин basket масштабируется тем же коэффициентом, что и оклад, — иначе
+    // стартовый поток в странах с высоким β (Египет, Турция, Венесуэла…) отрицателен.
+    final basketFactor = gender == Gender.female ? genderIncomeFactor : 1.0;
+    baseExpenses = c.essentialExpenses * Balance.baseExpensesShare * basketFactor;
+    rentMonthly = c.essentialExpenses * Balance.rentShare * basketFactor;
+    skills = {
+      for (final s in Skill.values) s: Balance.skillStart,
+    };
+    _applyStartingSkills(startingSkills);
+    actionsLeft = Balance.actionsPerMonth;
+    final gapNote = gender == Gender.female && genderIncomeFactor < 0.999
+        ? ' Гендерная поправка к стартовому окладу: −${((1 - genderIncomeFactor) * 100).round()}% (равенство в стране ${c.genderEquality.round()}%); расходы привязаны к окладу (β = ${(monthlyExpenses / monthlyIncome).toStringAsFixed(2)}).'
+        : '';
+    final skillNote = _startingSkillPointsSpent > 0
+        ? ' Стартовые навыки ($_startingSkillPointsSpent из ${Balance.startSkillPoints} очков): ${[
+            for (final s in Skill.values)
+              if (skills[s]! > 0.001) '${s.ruName} ${skills[s]!.toStringAsFixed(1)}',
+          ].join(', ')}.'
+        : '';
+    log.add(GameLogEntry(
+        0,
+        'Старт: ${c.name} · ${gender.ruName}. Доход ${fmtUsd(monthlyIncome)}/мес нетто (до налогов ${fmtUsd(grossIncome)}, ставка ${(effectiveTaxRate * 100).toStringAsFixed(1)}%), расходы ${fmtUsd(monthlyExpenses)}/мес, поток ${fmtUsd(monthlyIncome - monthlyExpenses)}. '
+        'Действий в месяце: ${Balance.actionsPerMonth}.$gapNote$skillNote',
+        'info'));
+  }
+
+  int _startingSkillPointsSpent = 0;
+
+  /// Применить стартовое распределение навыков с проверкой лимита в 20 очков
+  /// (1 очко = startSkillStep = 0.5 уровня), шага 0.5 и потолка 10.0.
+  void _applyStartingSkills(Map<Skill, double> startingSkills) {
+    if (startingSkills.isEmpty) return;
+    final maxTotal = Balance.startSkillPoints * Balance.startSkillStep;
+    var spent = 0.0;
+    for (final entry in startingSkills.entries) {
+      final v = entry.value;
+      if (v.isNaN || v < Balance.skillStart - 1e-9 || v > Balance.skillMax + 1e-9) {
+        throw ArgumentError('Стартовый навык ${entry.key.name}: ${v.toStringAsFixed(1)} вне диапазона ${Balance.skillStart}…${Balance.skillMax}.');
+      }
+      final steps = (v - Balance.skillStart) / Balance.startSkillStep;
+      if ((steps - steps.round()).abs() > 1e-6) {
+        throw ArgumentError('Стартовый навык ${entry.key.name}: шаг ${Balance.startSkillStep} и не более ${Balance.skillMax} (получено ${v.toStringAsFixed(2)}).');
+      }
+      spent += v - Balance.skillStart;
+      skills[entry.key] = v.clamp(0.0, Balance.skillMax).toDouble();
+    }
+    if (spent > maxTotal + 1e-9) {
+      throw ArgumentError('Стартовые навыки: ${(spent / Balance.startSkillStep).round()} очков больше лимита ${Balance.startSkillPoints}.');
+    }
+    _startingSkillPointsSpent = (spent / Balance.startSkillStep).round();
+  }
+
+  // ---------- Пол и гендерное равенство (влияет на карьеру) ----------
+  /// Незакрытая доля гендерного разрыва в стране (0…1).
+  double get genderGap => ((100 - c.genderEquality) / 100).clamp(0.0, 1.0).toDouble();
+
+  /// Множитель стартового оклада: у мужчин 1.0; у женщин
+  /// femaleIncomeBase + femaleIncomeEqualityShare × равенство/100 (0.72 + 0.28 × E/100).
+  double get genderIncomeFactor => gender == Gender.male
+      ? 1.0
+      : Balance.femaleIncomeBase + Balance.femaleIncomeEqualityShare * c.genderEquality / 100;
+
+  /// Множитель карьерного роста (годовой пересмотр зарплаты):
+  /// у мужчин 1.0; у женщин femaleCareerBase + femaleCareerEqualityShare × равенство/100.
+  double get genderCareerFactor => gender == Gender.male
+      ? 1.0
+      : Balance.femaleCareerBase + Balance.femaleCareerEqualityShare * c.genderEquality / 100;
+
+  /// Порог навыков (среднее «карьера + харизма», 0…10) для переговоров о повышении:
+  /// 6.0 у мужчин; у женщин выше на genderNegotiationPenalty × гендерный разрыв страны.
+  double get negotiateThreshold =>
+      Balance.negotiationBaseThreshold + (gender == Gender.female ? genderGap * Balance.genderNegotiationPenalty : 0.0);
+
+  // ---------- Налоги ----------
+  double get _baseTaxRate => (c.taxRate / 100).clamp(0.0, 1.0).toDouble();
+
+  /// Прогрессивный НДФЛ по фиксированным брекетам от стартового брутто-оклада
+  /// (холодная прогрессия: инфляция тащит доход вверх по ставкам).
+  double _incomeTax(double gross) {
+    final t0 = _baseTaxRate;
+    if (t0 <= 0 || gross <= 0) return 0;
+    final step = Balance.taxStepPp / 100;
+    final cap = Balance.taxCapPct / 100;
+    var remaining = gross;
+    var prev = 0.0;
+    var tax = 0.0;
+    for (var i = 0; i <= Balance.taxBrackets.length; i++) {
+      if (remaining <= 0) break;
+      final upper = i < Balance.taxBrackets.length ? bracketBase * Balance.taxBrackets[i] : double.infinity;
+      final width = upper - prev;
+      final slice = width.isFinite ? math.min(remaining, width) : remaining;
+      final rate = math.min(cap, t0 + step * i);
+      tax += slice * rate;
+      remaining -= slice;
+      prev = upper;
+    }
+    return tax;
+  }
+
+  void _recalcNet() {
+    monthlyIncome = math.max(0.0, grossIncome - _incomeTax(grossIncome));
+  }
+
+  /// Текущая эффективная ставка НДФЛ (доля брутто-оклада).
+  double get effectiveTaxRate => grossIncome <= 0 ? 0.0 : (grossIncome - monthlyIncome) / grossIncome;
+
+  /// Поднять оклад (события, обучение карьере): множитель к брутто, пересчёт нетто.
+  void raiseSalary(double factor, {String? note}) {
+    if (factor <= 0) return;
+    grossIncome *= factor;
+    _recalcNet();
+    if (note != null) log.add(GameLogEntry(month, note, 'income'));
+  }
+
+  /// Доля пассивного дохода, уходящая на налог (страна, taxRate × passiveTaxRateShare).
+  double get passiveTaxRate => (_baseTaxRate * Balance.passiveTaxRateShare).clamp(0.0, 1.0).toDouble();
+
+  /// Ставка налога на прирост капитала при продаже актива (страна × share).
+  double get capitalGainsTaxRate => (_baseTaxRate * Balance.capitalGainsTaxRateShare).clamp(0.0, 1.0).toDouble();
+
+  // ---------- Базовые формулы ----------
+  double get homeOwnershipCostMonthly =>
+      ownsHome ? homeValue * Balance.homeOwnershipCostPct / 100 / 12 : 0.0;
+  double get rentalOwnershipCostMonthly => rentalValue * Balance.rentalRepairPct / 100 / 12;
+  double get businessOpexMonthly => businessValue * Balance.businessOpexPct / 100 / 12;
+
+  /// Стоимость владения активами (ремонт/налог жилья, ремонт аренды, OPEX бизнеса).
+  double get ownershipCostsMonthly => homeOwnershipCostMonthly + rentalOwnershipCostMonthly + businessOpexMonthly;
+
+  double get monthlyExpenses => baseExpenses + (ownsHome ? 0 : rentMonthly) + ownershipCostsMonthly;
+
+  double get depositRateNow => c.depositRate + depositBonus;
+
+  /// Проценты по вкладу (гросс, до налога).
+  double get depositMonthlyInterest => deposit * depositRateNow / 100 / 12;
+
+  /// Арендная рента (гросс: после поправки на вакансию, до налога и ремонта).
+  double get rentalMonthlyIncome =>
+      rentalValue * c.realEstateYield / 100 / 12 * (1 - Balance.rentalVacancyPct / 100);
+
+  /// Дивиденды по акциям (гросс).
+  double get stockDividendMonthly => stocks * Balance.stockDividendPct / 100 / 12;
+
+  double get businessPrice => monthlyExpenses * Balance.businessPriceExpensesMult;
+
+  /// Доходность бизнеса: businessYieldBasePct + businessYieldPerInitiativePct × Инициативность.
+  double get businessYieldPct =>
+      Balance.businessYieldBasePct + (skills[Skill.initiative] ?? 0.0) * Balance.businessYieldPerInitiativePct;
+
+  /// Месячный доход бизнеса (гросс) с учётом месячного спроса (риск ±σ).
+  double get businessMonthlyIncome => businessValue * businessYieldPct / 100 / 12 * businessDemandFactor;
+
+  bool get businessAvailable => c.iso != 'PRK';
+
+  double get passiveIncomeGross =>
+      depositMonthlyInterest + rentalMonthlyIncome + stockDividendMonthly + businessMonthlyIncome;
+  double get passiveTaxMonthly => passiveIncomeGross * passiveTaxRate;
+
+  /// Пассивный доход нетто (после налога на пассив).
+  double get passiveIncome => passiveIncomeGross - passiveTaxMonthly;
+
+  // ---------- Расширенные финансы (v3): производные величины ----------
+  /// Сумма в конвертах целей (ликвидный резерв, но не наличные).
+  double get reservedTotal => envelopes.values.fold(0.0, (a, b) => a + b);
+
+  /// Долг по новым инструментам: карта + МФО + неоплаченные счета.
+  double get financePlusDebt => cardDebt + microLoan + unpaidBills;
+
+  double get cardInterestMonthly => cardDebt * Balance.cardAprPct / 100 / 12;
+  double get mfiInterestMonthly => microLoan * Balance.mfiAprPct / 100 / 12;
+
+  /// Страховые взносы: 1% оклада в месяц за каждый активный полис.
+  int get insuranceCount => insurancePolicies.length;
+  double get insurancePremiumMonthly => insuranceCount * monthlyIncome * Balance.insurancePremiumPct / 100;
+  double get insurancePremiumPerKind => monthlyIncome * Balance.insurancePremiumPct / 100;
+  double get insuranceDeductible => monthlyIncome * Balance.insuranceDeductibleShare;
+  double get insuranceLimit => monthlyIncome * Balance.insuranceLimitIncomeMult;
+  bool isInsured(InsuranceKind kind) => insurancePolicies.contains(kind);
+
+  /// Подписки: ежемесячный платёж (2% оклада при включённых подписках).
+  double get subscriptionMonthly => subscriptionPct <= 0 ? 0.0 : monthlyIncome * subscriptionPct / 100;
+
+  /// Лимит кредитной карты: оклад × (0.25 + рейтинг/100).
+  double get cardLimit => math.max(
+      0.0, monthlyIncome * (Balance.cardLimitBaseShare + creditRating / 100 * Balance.cardLimitRatingShare));
+
+  /// Множитель ставки банка от рейтинга: 1 + (55 − рейтинг)/200 (55 → 1.0; 100 → 0.775; 0 → 1.275).
+  double get ratingRateFactor => 1 + (Balance.rateRatingCenter - creditRating) / Balance.rateRatingDivisor;
+
+  /// Потолок микрозайма: 25% оклада.
+  double get mfiMax => monthlyIncome * Balance.mfiMaxIncomeShare;
+
+  /// Шаг перевода в конверт и суммы кнопок отчёта.
+  double get stashStep => monthlyIncome * Balance.stashStepShare;
+  double get cardDrawAmount => monthlyIncome * Balance.cardDrawShare;
+  double get mfiDrawAmount => monthlyIncome * Balance.mfiDrawShare;
+
+  /// Стоимость отпуска: 20% месячных расходов.
+  double get restCost => monthlyExpenses * Balance.restCostShare;
+
+  double get totalDebt => consumerDebt + bankLoan + mortgageDebt + cardDebt + microLoan + unpaidBills;
+  double get creditDebt => consumerDebt + bankLoan + cardDebt + microLoan + unpaidBills;
+
+  double get debtInterestMonthly =>
+      consumerDebt * c.lendingRate / 100 / 12 +
+      bankLoan * bankRate / 100 / 12 +
+      mortgageDebt * c.mortgageRate / 100 / 12 +
+      (expanded ? cardInterestMonthly + mfiInterestMonthly : 0.0);
+
+  double get monthlyNet =>
+      monthlyIncome +
+      passiveIncome -
+      monthlyExpenses -
+      debtInterestMonthly -
+      (expanded ? insurancePremiumMonthly + subscriptionMonthly : 0.0);
+
+  /// Обязательные расходы и платежи для цели свободы: расходы (+ проценты,
+  /// страховки и подписки в расширенном режиме).
+  double get freedomTarget => monthlyExpenses + (expanded ? insurancePremiumMonthly + subscriptionMonthly + debtInterestMonthly : 0.0);
+
+  /// Доля пути к свободе: пассивный доход (нетто) / обязательные расходы и платежи.
+  double get freedomProgress =>
+      freedomTarget <= 0 ? 0 : (passiveIncome / freedomTarget).clamp(0.0, 1.0).toDouble();
+
+  double get netWorth =>
+      cash +
+      reservedTotal +
+      deposit +
+      stocks +
+      gold +
+      homeValue +
+      rentalValue +
+      businessValue -
+      consumerDebt -
+      bankLoan -
+      mortgageDebt -
+      cardDebt -
+      microLoan -
+      unpaidBills;
+
+  /// Реальные величины (дефлированные на CPI).
+  double get realNetWorth => netWorth / cpi;
+  double get realPassiveIncome => passiveIncome / cpi;
+  double get realExpenses => monthlyExpenses / cpi;
+
+  /// Подушка безопасности в месяцах расходов (в расширенном режиме — наличные + конверт «Подушка»).
+  double get pillowMonths => monthlyExpenses <= 0
+      ? 0
+      : (cash + (expanded ? (envelopes[EnvelopeGoal.reserve] ?? 0.0) : 0.0)) / monthlyExpenses;
+
+  /// Цена жилья: годовая аренда / доходность недвижимости.
+  double get homePrice {
+    final y = c.realEstateYield <= 0 ? 4.0 : c.realEstateYield;
+    return rentMonthly * 12 / (y / 100);
+  }
+
+  double get rentalPrice => homePrice;
+
+  double get maxConsumerDebt => math.max(monthlyIncome * 12, 1000);
+
+  bool get isTimeUp => month >= monthsTarget;
+
+  // ---------- Банк и кредит ----------
+  /// Кредит доступен, если в стране есть банковская система и ставка > 0.
+  bool get bankAvailable => c.financeAccess >= 30 && c.lendingRate > 0;
+
+  /// Средний навык «Связи + Харизма» (0…10).
+  double get creditSkillScore => ((skills[Skill.network]! + skills[Skill.charisma]!) / 2).clamp(0.0, 10.0).toDouble();
+
+  /// Максимальная долговая нагрузка DTI (доля годового дохода):
+  /// maxDtiBase + maxDtiSkillShare × навык/10 (0 → 35%; 10 → 70%).
+  double get maxDti => Balance.maxDtiBase + Balance.maxDtiSkillShare * (creditSkillScore / 10);
+
+  /// Текущая долговая нагрузка DTI = (потреб. долг + кредит банка) / годовой доход.
+  /// Ипотека считается отдельно через PTI (платёж / доход ≤ maxPti).
+  double get dtiNow => creditDebt / math.max(monthlyIncome * 12, 1.0);
+
+  /// Ипотечный платёж (проценты) / месячный доход.
+  double get ptiNow => mortgageDebt * c.mortgageRate / 100 / 12 / math.max(monthlyIncome, 1.0);
+
+  /// PTI после покупки жилья (взнос 20%, ипотека 80%).
+  double get homePtiAfter {
+    if (ownsHome || !c.realEstate || c.mortgageRate <= 0) return 0;
+    final price = homePrice;
+    final newDebt = mortgageDebt + price * (1 - Balance.mortgageDownPaymentShare);
+    return newDebt * c.mortgageRate / 100 / 12 / math.max(monthlyIncome, 1.0);
+  }
+
+  double get maxPti => Balance.maxPti;
+
+  /// Оценка банком заявки на кредит [amount] без изменения состояния.
+  LoanOffer evaluateLoan(double amount) {
+    final annualIncome = math.max(monthlyIncome * 12, 1.0);
+    final dtiAfter = (creditDebt + amount) / annualIncome;
+    final limit = maxDti;
+    if (!bankAvailable) {
+      return LoanOffer(amount: amount, approved: false, rate: 0, dtiAfter: dtiAfter, maxDti: limit,
+          reason: 'В этой стране банковский кредит недоступен.');
+    }
+    if (amount <= 0) {
+      return LoanOffer(amount: amount, approved: false, rate: 0, dtiAfter: dtiAfter, maxDti: limit, reason: 'Сумма кредита должна быть больше нуля.');
+    }
+    if (dtiAfter > limit) {
+      return LoanOffer(
+        amount: amount, approved: false, rate: 0, dtiAfter: dtiAfter, maxDti: limit,
+        reason: 'Банк отказал: нагрузка ${(dtiAfter * 100).round()}% выше лимита ${(limit * 100).round()}%. '
+            'Помогут связи и харизма (сейчас ${creditSkillScore.toStringAsFixed(1)} из 10) или погашение долга.',
+      );
+    }
+    // Чем выше нагрузка — тем выше риск-премия; чем выше связи и харизма — тем ниже ставка.
+    // В расширенном режиме рейтинг (0…100) дополнительно двигает ставку: ×(1 + (55 − рейтинг)/200).
+    final riskMult = 1 + math.max(0.0, dtiAfter - Balance.dtiRiskFree) * Balance.rateRiskMultPerDti;
+    final skillDiscount = 1 - (creditSkillScore.clamp(0.0, 10.0) / 10) * Balance.skillRateDiscountMax;
+    final raw = c.lendingRate * riskMult * skillDiscount * (expanded ? ratingRateFactor : 1.0);
+    final rate = raw.clamp(c.lendingRate * Balance.rateFloorMult, c.lendingRate * Balance.rateCapMult).toDouble();
+    final high = dtiAfter > Balance.highLoadThreshold;
+    return LoanOffer(
+      amount: amount, approved: true, rate: rate, dtiAfter: dtiAfter, maxDti: limit,
+      reason: high
+          ? 'Одобрено, но ставка повышена из-за высокой нагрузки (${(dtiAfter * 100).round()}%).'
+          : 'Одобрено: нагрузка ${(dtiAfter * 100).round()}% из ${(limit * 100).round()}% возможных.',
+    );
+  }
+
+  /// Взять кредит: 1 действие; при одобрении деньги зачисляются на счёт, долг растёт.
+  bool takeLoan(double amount) {
+    if (!_actionGuard()) return false;
+    final offer = evaluateLoan(amount);
+    if (!offer.approved) {
+      badDecisions++;
+      log.add(GameLogEntry(month, offer.reason, 'info'));
+      return false;
+    }
+    _useAction();
+    final newBal = bankLoan + amount;
+    bankRate = newBal > 0 ? (bankLoan * bankRate + amount * offer.rate) / newBal : offer.rate;
+    bankLoan = newBal;
+    cash += amount;
+    totalBorrowed += amount;
+    log.add(GameLogEntry(month, 'Кредит в банке: +${fmtUsd(amount)} под ${offer.rate.toStringAsFixed(1)}% (DTI ${(offer.dtiAfter * 100).round()}% из ${(offer.maxDti * 100).round()}%).', 'action'));
+    _checkEnd();
+    return true;
+  }
+
+  // ---------- Деньги ----------
+  /// Трата с каскадным списанием: кэш → вклад (комиссия 1%) → акции (спред 5%)
+  /// → золото (спред 3%) → потреб. долг. Наличные никогда не уходят в минус.
+  void spend(double amount, {String? reason}) {
+    if (amount <= 0) return;
+    if (cash >= amount) {
+      cash -= amount;
+      return;
+    }
+    var left = amount - cash;
+    cash = 0;
+    if (left > 0.001 && deposit > 0) {
+      final keep = 1 - Balance.depositWithdrawPenaltyPct / 100;
+      final units = math.min(deposit, left / keep);
+      deposit -= units;
+      final got = units * keep;
+      if (got >= left) {
+        cash += got - left;
+        left = 0;
+      } else {
+        left -= got;
+      }
+      log.add(GameLogEntry(month, 'Принудительное снятие вклада ${fmtUsd(units)}${reason != null ? ' ($reason)' : ''} (комиссия ${Balance.depositWithdrawPenaltyPct.round()}%).', 'expense'));
+    }
+    if (left > 0.001 && stocks > 0) {
+      final keep = 1 - Balance.saleSpreadStocksPct / 100;
+      final units = math.min(stocks, left / keep);
+      stocks -= units;
+      final got = units * keep;
+      if (got >= left) {
+        cash += got - left;
+        left = 0;
+      } else {
+        left -= got;
+      }
+      log.add(GameLogEntry(month, 'Принудительная продажа акций ${fmtUsd(units)}${reason != null ? ' ($reason)' : ''} (спред ${Balance.saleSpreadStocksPct.round()}%).', 'expense'));
+    }
+    if (left > 0.001 && gold > 0) {
+      final keep = 1 - Balance.saleSpreadGoldPct / 100;
+      final units = math.min(gold, left / keep);
+      gold -= units;
+      final got = units * keep;
+      if (got >= left) {
+        cash += got - left;
+        left = 0;
+      } else {
+        left -= got;
+      }
+      log.add(GameLogEntry(month, 'Принудительная продажа золота/валюты ${fmtUsd(units)}${reason != null ? ' ($reason)' : ''} (спред ${Balance.saleSpreadGoldPct.round()}%).', 'expense'));
+    }
+    if (left > 0.01) {
+      if (expanded) {
+        unpaidBills += left;
+        log.add(GameLogEntry(month, 'Не хватило денег${reason != null ? ' ($reason)' : ''}: ${fmtUsd(left)} ушло в неоплаченные счета (долг).', 'expense'));
+      } else {
+        consumerDebt += left;
+        log.add(GameLogEntry(month, 'Не хватило денег${reason != null ? ' ($reason)' : ''}: ${fmtUsd(left)} ушло в долг под ${c.lendingRate.toStringAsFixed(0)}%.', 'expense'));
+      }
+    }
+  }
+
+  double _randn() {
+    final u1 = math.max(rng.nextDouble(), 1e-9);
+    final u2 = rng.nextDouble();
+    return math.sqrt(-2 * math.log(u1)) * math.cos(2 * math.pi * u2);
+  }
+
+  /// Добавить стресс (положительный — растёт, отрицательный — отдых).
+  /// Положительный прирост смягчается устойчивостью: ×(1 − 0.04 × навык, не более 60%).
+  void addStress(double base, {String? reason}) {
+    if (base == 0) return;
+    double delta;
+    if (base > 0) {
+      final res = skills[Skill.resilience] ?? 0.0;
+      final cut = math.min(Balance.stressResilienceEventReductionCap, Balance.stressResilienceEventReductionPerLevel * res);
+      delta = base * (1 - cut);
+    } else {
+      delta = base;
+    }
+    stress = (stress + delta).clamp(0.0, Balance.stressMax).toDouble();
+  }
+
+  // ---------- Доска: ход ----------
+  static const int boardSize = 20;
+  // 0..5 — верх слева направо, 6..9 — право, 10..15 — низ справа налево, 16..19 — лево.
+  // Раскладка из дизайна: 2 получки, 5 сделок, 6 событий, 4 траты, 3 рынка.
+  static const List<String> tileTypes = [
+    'payday', 'event', 'opportunity', 'doodad', 'event', 'market',
+    'opportunity', 'event', 'doodad', 'opportunity',
+    'payday', 'event', 'market', 'doodad', 'opportunity', 'event',
+    'market', 'doodad', 'opportunity', 'event',
+  ];
+
+  static String tileLabel(String type) => switch (type) {
+        'payday' => 'Получка',
+        'opportunity' => 'Сделка',
+        'event' => 'Событие',
+        'doodad' => 'Трата',
+        'market' => 'Рынок',
+        _ => type,
+      };
+
+  static String tileIcon(String type) => switch (type) {
+        'payday' => '💰',
+        'opportunity' => '💡',
+        'event' => '🎲',
+        'doodad' => '🛍️',
+        'market' => '📊',
+        _ => '•',
+      };
+
+  /// Бросок кубика без движения фишки (для пошаговой анимации в UI):
+  /// обновляет [lastDice]/[lastDicePair], счётчик ходов и ходы благотворительности.
+  /// Результат — число шагов ([lastDice]); 0, если бросок сейчас недоступен.
+  int rollDiceOnly({int? forced}) {
+    if (finished || boardCard != null) return 0;
+    if (isTimeUp) return 0;
+    boardTurns++;
+    if (forced != null) {
+      lastDice = forced;
+      lastDicePair = null;
+    } else if (charityTurns > 0) {
+      // Благотворительность (как в Cashflow): 2 кубика и сумма, ещё 3 хода.
+      final a = 1 + rng.nextInt(6);
+      final b = 1 + rng.nextInt(6);
+      lastDicePair = [a, b];
+      lastDice = a + b;
+      charityTurns--;
+    } else {
+      lastDice = 1 + rng.nextInt(6);
+      lastDicePair = null;
+    }
+    return lastDice!;
+  }
+
+  /// Передвинуть фишку на [steps] клеток по кольцу и разыграть результат:
+  /// все пройденные/достигнутые «Получки», затем карточку клетки назначения.
+  /// Вызывается после анимации движения фишки (или сразу из [rollBoardDice]).
+  void advanceBoard(int steps) {
+    if (steps <= 0 || finished) return;
+    // Считаем ВСЕ клетки «Получка», которые игрок прошёл или на которые встал.
+    var paydaysPassed = 0;
+    for (var s = 1; s <= steps; s++) {
+      final p = (boardPos + s) % boardSize;
+      if (tileTypes[p] == 'payday') paydaysPassed++;
+    }
+    boardPos = (boardPos + steps) % boardSize;
+
+    for (var k = 0; k < paydaysPassed && !finished && !isTimeUp; k++) {
+      _boardPayday();
+    }
+    if (finished || isTimeUp) return;
+    if (tileTypes[boardPos] != 'payday') {
+      _resolveBoardTile();
+    }
+  }
+
+  /// Бросок кубика и ход по кольцу (не тратит лимит действий).
+  /// Получка срабатывает, если игрок прошёл или встал на клетку «Получка» (0 и 10).
+  /// [forced] — для тестов (детерминированный кубик).
+  int rollBoardDice({int? forced}) {
+    if (finished || boardCard != null) return 0;
+    if (isTimeUp) return 0;
+    final steps = rollDiceOnly(forced: forced);
+    if (steps > 0) advanceBoard(steps);
+    return steps;
+  }
+
+  void _resolveBoardTile() {
+    final type = tileTypes[boardPos];
+    switch (type) {
+      case 'opportunity':
+        boardCard = buildOpportunityCard();
+        break;
+      case 'market':
+        boardCard = buildMarketCard();
+        break;
+      case 'doodad':
+        boardCard = buildDoodadCard();
+        break;
+      case 'event':
+        boardCard = drawEvent();
+        break;
+      default:
+        break;
+    }
+  }
+
+  void resolveBoardCard(int choiceIndex) {
+    final card = boardCard;
+    if (card == null) return;
+    final choice = card.choices[choiceIndex.clamp(0, card.choices.length - 1)];
+    choice.apply(this);
+    if (choice.result != null) {
+      log.add(GameLogEntry(month, '${card.title}: ${choice.result}', 'event'));
+    }
+    boardCard = null;
+    _checkEnd();
+  }
+
+  /// Месяц жизни: получка, инфляция, налоги, проценты, расходы, рынок, стресс.
+  void _boardPayday() {
+    if (expanded) {
+      _boardPaydayExpanded();
+      return;
+    }
+    month++;
+    actionsLeft = Balance.actionsPerMonth;
+    final ia = c.inflation;
+    final inflMonth = math.pow(1 + ia / 100, 1 / 12).toDouble();
+    cpi *= inflMonth;
+
+    // Асимметричная инфляция: расходы 1.0·ia, аренда 0.8·ia, доход 0.7·ia с лагом 2 мес.
+    baseExpenses *= math.pow(1 + ia * Balance.expensesIndexShare / 100, 1 / 12).toDouble();
+    rentMonthly *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
+    if (ownsHome && homeValue > 0) homeValue *= inflMonth;
+    if (rentalValue > 0) rentalValue *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
+
+    // FX / золото: курс дрейфует на (ia − мировой якорь 2%).
+    final fxMonth = math.pow((1 + ia / 100) / (1 + Balance.worldInflationAnchorPct / 100), 1 / 12).toDouble();
+    fxIndex *= fxMonth;
+    if (gold > 0) gold *= fxMonth;
+
+    // Индексация дохода: 0.7 × ia, только после лага 2 месяца.
+    if (month > Balance.incomeLagMonths && ia != 0) {
+      grossIncome *= math.pow(1 + ia * Balance.incomeIndexShare / 100, 1 / 12).toDouble();
+      _recalcNet();
+    }
+
+    // Годовой пересмотр зарплаты (раз в 12 получок): +8% × Карьера/10 × гендерный коэффициент.
+    if (month > 1 && (month - 1) % 12 == 0) {
+      final bump = math.max(0.0, skills[Skill.career]! / Balance.skillMax) *
+          (Balance.careerAnnualGrowthPct / 100) *
+          genderCareerFactor;
+      if (bump > 0) {
+        grossIncome *= 1 + bump;
+        _recalcNet();
+        final genderNote = gender == Gender.female && genderCareerFactor < 0.999
+            ? ' · поправка на гендерный разрыв страны ×${genderCareerFactor.toStringAsFixed(2)}'
+            : '';
+        log.add(GameLogEntry(month, 'Годовой пересмотр зарплаты: +${(bump * 100).toStringAsFixed(1)}% (карьера$genderNote).', 'income'));
+      }
+    }
+
+    // Спрос на бизнес (риск активов).
+    businessDemandFactor = businessValue > 0
+        ? (1 + Balance.businessDemandSigma * _randn()).clamp(0.4, 1.6).toDouble()
+        : 1.0;
+
+    // Вклад: проценты (гросс) зачисляются на вклад.
+    final depInterest = depositMonthlyInterest;
+    if (depInterest > 0) {
+      deposit += depInterest;
+      totalInterestEarned += depInterest;
+    }
+    // Акции: дрейф μ = stockReturn (номинал), волатильность σ/√12.
+    if (stocks > 0) {
+      final mu = c.stockReturn / 100 / 12;
+      final sigma = (c.stockVolatility / 100) / math.sqrt(12);
+      stocks = math.max(0, stocks * (1 + mu + sigma * _randn()));
+    }
+
+    final pGross = passiveIncomeGross;
+    final pTax = pGross * passiveTaxRate;
+    final pNet = pGross - pTax;
+    final incomeReceived = monthlyIncome;
+    cash += incomeReceived + pNet;
+    final expenses = monthlyExpenses;
+    final interest = debtInterestMonthly;
+    final need = expenses + interest;
+
+    // Просрочка: обязательства не покрываются доходом и ликвидными активами.
+    final liquid = cash +
+        deposit * (1 - Balance.depositWithdrawPenaltyPct / 100) +
+        stocks * (1 - Balance.saleSpreadStocksPct / 100) +
+        gold * (1 - Balance.saleSpreadGoldPct / 100);
+    if (liquid < need) {
+      overdueMonths++;
+    } else {
+      overdueMonths = 0;
+    }
+
+    // Статистика качества решений (начисления месяца).
+    final netFlow = incomeReceived + pNet - expenses - interest;
+    _evaluatedMonths++;
+    _flowSum += netFlow;
+    _incomeSum += incomeReceived;
+    if (netFlow < 0) _negativeFlowMonths++;
+
+    spend(need, reason: 'обязательные расходы и проценты');
+    if (cash > Balance.idleCashPillows * expenses) _idleCashMonths++;
+    peakDti = math.max(peakDti, dtiNow);
+
+    // Стресс и выгорание.
+    final res = skills[Skill.resilience]!;
+    final drift = math.max(0.0, Balance.stressMonthlyBase - Balance.stressMonthlyPerResilience * res);
+    stress = (stress + drift).clamp(0.0, Balance.stressMax).toDouble();
+    if (burnoutMonths > 0) {
+      burnoutMonths--;
+      if (burnoutMonths == 0) {
+        grossIncome /= (1 - Balance.burnoutIncomeDropPct / 100);
+        _recalcNet();
+        log.add(GameLogEntry(month, 'Восстановление после выгорания: доход снова полный (${fmtUsd(monthlyIncome)}/мес).', 'income'));
+      }
+    } else if (stress > Balance.burnoutThreshold) {
+      grossIncome *= 1 - Balance.burnoutIncomeDropPct / 100;
+      _recalcNet();
+      burnoutMonths = Balance.burnoutMonths;
+      stress = Balance.stressBurnoutRecovery;
+      log.add(GameLogEntry(month, 'Выгорание: доход −${Balance.burnoutIncomeDropPct.round()}% на ${Balance.burnoutMonths} мес. Устойчивость и отдых снижают стресс.', 'expense'));
+    }
+
+    final demandNote = businessValue > 0 ? ', спрос бизнеса ×${businessDemandFactor.toStringAsFixed(2)}' : '';
+    log.add(GameLogEntry(
+        month,
+        'Получка (ход $boardTurns): доход ${fmtUsd(incomeReceived)} нетто, пассив ${fmtUsd(pNet)} (налог ${fmtUsd(pTax)}), '
+        'расходы ${fmtUsd(expenses)} (в т.ч. владение ${fmtUsd(ownershipCostsMonthly)}), проценты ${fmtUsd(interest)}. '
+        'Стресс ${stress.round()}/100$demandNote.',
+        'income'));
+    _checkEnd();
+  }
+
+  // ---------- Решения игрока (когда нет активной карточки) ----------
+  bool _guard() {
+    if (finished) return false;
+    if (boardCard != null) return false;
+    return true;
+  }
+
+  /// Проверка перед действием: игра идёт, нет карточки и есть лимит действий.
+  bool _actionGuard() {
+    if (!_guard()) return false;
+    if (actionsLeft <= 0) {
+      log.add(GameLogEntry(
+          month,
+          'Лимит действий в этом месяце исчерпан (${Balance.actionsPerMonth}/${Balance.actionsPerMonth}). Брось кубик — на новой получке будет ${Balance.actionsPerMonth} действия.',
+          'info'));
+      return false;
+    }
+    return true;
+  }
+
+  void _useAction() {
+    actionsLeft = math.max(0, actionsLeft - 1);
+  }
+
+  void depositAdd(double amount) {
+    if (!_actionGuard()) return;
+    final a = math.min(amount, cash);
+    if (a <= 0.01) return;
+    _useAction();
+    cash -= a;
+    deposit += a;
+    log.add(GameLogEntry(month, 'Положил на вклад ${fmtUsd(a)} (ставка ${depositRateNow.toStringAsFixed(1)}%).', 'action'));
+    _checkEnd();
+  }
+
+  void depositWithdraw(double amount) {
+    if (!_actionGuard() || deposit <= 0.01) return;
+    final a = math.min(amount, deposit);
+    if (a <= 0.01) return;
+    _useAction();
+    final fee = a * Balance.depositWithdrawPenaltyPct / 100;
+    deposit -= a;
+    cash += a - fee;
+    log.add(GameLogEntry(month, 'Снял с вклада ${fmtUsd(a)} (досрочное снятие: комиссия ${fmtUsd(fee)}).', 'action'));
+  }
+
+  void buyStocks(double amount) {
+    if (!_actionGuard() || !c.stockMarket) return;
+    final a = math.min(amount, cash);
+    if (a <= 0.01) return;
+    _useAction();
+    cash -= a;
+    stocks += a;
+    log.add(GameLogEntry(month, 'Купил акции/фонды на ${fmtUsd(a)}.', 'action'));
+  }
+
+  void sellStocks(double amount) {
+    if (!_actionGuard() || stocks <= 0) return;
+    final a = math.min(amount, stocks);
+    if (a <= 0.01) return;
+    _useAction();
+    final got = a * (1 - Balance.saleSpreadStocksPct / 100);
+    stocks -= a;
+    cash += got;
+    log.add(GameLogEntry(month, 'Продал акции на ${fmtUsd(a)} → ${fmtUsd(got)} (спред ${Balance.saleSpreadStocksPct.round()}%).', 'action'));
+  }
+
+  void buyGold(double amount) {
+    if (!_actionGuard()) return;
+    final a = math.min(amount, cash);
+    if (a <= 0.01) return;
+    _useAction();
+    cash -= a;
+    gold += a;
+    log.add(GameLogEntry(month, 'Купил валюту/золото на ${fmtUsd(a)} — защита от инфляции и девальвации.', 'action'));
+  }
+
+  void sellGold(double amount) {
+    if (!_actionGuard() || gold <= 0) return;
+    final a = math.min(amount, gold);
+    if (a <= 0.01) return;
+    _useAction();
+    final got = a * (1 - Balance.saleSpreadGoldPct / 100);
+    gold -= a;
+    cash += got;
+    log.add(GameLogEntry(month, 'Продал валюту/золото на ${fmtUsd(a)} → ${fmtUsd(got)} (спред ${Balance.saleSpreadGoldPct.round()}%).', 'action'));
+  }
+
+  /// Погасить потребительский долг и/или кредит банка (сначала более дорогой).
+  void payDebt(double amount) {
+    if (!_actionGuard() || (consumerDebt <= 0 && bankLoan <= 0)) return;
+    var left = math.min(amount, cash);
+    if (left <= 0.01) return;
+    _useAction();
+    final start = left;
+    final bankFirst = bankLoan > 0 && (consumerDebt <= 0 || bankRate >= c.lendingRate);
+    void payBank() {
+      if (left <= 0.01 || bankLoan <= 0) return;
+      final t = math.min(bankLoan, left);
+      bankLoan -= t;
+      left -= t;
+    }
+    void payCons() {
+      if (left <= 0.01 || consumerDebt <= 0) return;
+      final t = math.min(consumerDebt, left);
+      consumerDebt -= t;
+      left -= t;
+    }
+    if (bankFirst) { payBank(); payCons(); } else { payCons(); payBank(); }
+    final paid = start - left;
+    if (paid <= 0.01) return;
+    cash -= paid;
+    goodDecisions++;
+    log.add(GameLogEntry(month, 'Погасил долг на ${fmtUsd(paid)} (банк: ${fmtUsd(bankLoan)}, потреб.: ${fmtUsd(consumerDebt)}).', 'action'));
+    _checkEnd();
+  }
+
+  void payMortgage(double amount) {
+    if (!_actionGuard() || mortgageDebt <= 0) return;
+    final a = math.min(math.min(amount, cash), mortgageDebt);
+    if (a <= 0.01) return;
+    _useAction();
+    cash -= a;
+    mortgageDebt -= a;
+    log.add(GameLogEntry(month, 'Досрочно погасил ипотеку на ${fmtUsd(a)}.', 'action'));
+  }
+
+  /// Купить собственное жильё: взнос 20%, ипотека 80%; проверка PTI ≤ maxPti (40%).
+  /// Покупка убирает аренду, но добавляет стоимость владения (1.2%/год).
+  void buyHome() {
+    if (!_actionGuard() || !c.realEstate || ownsHome) return;
+    final price = homePrice;
+    final down = price * Balance.mortgageDownPaymentShare;
+    if (cash < down) {
+      log.add(GameLogEntry(month, 'Для покупки жилья не хватает первого взноса (${fmtUsd(down)}).', 'info'));
+      return;
+    }
+    final newDebt = mortgageDebt + price - down;
+    final payment = newDebt * c.mortgageRate / 100 / 12;
+    final pti = payment / math.max(monthlyIncome, 1.0);
+    if (pti > Balance.maxPti) {
+      log.add(GameLogEntry(
+          month,
+          'Банк не одобряет ипотеку: платёж ${(pti * 100).round()}% дохода выше лимита PTI ${(Balance.maxPti * 100).round()}%. Нужен больший взнос, рост дохода или меньшая ставка.',
+          'info'));
+      return;
+    }
+    _useAction();
+    cash -= down;
+    mortgageDebt = newDebt;
+    homeValue = price;
+    ownsHome = true;
+    goodDecisions++;
+    log.add(GameLogEntry(
+        month,
+        'Купил жильё за ${fmtUsd(price)}: взнос ${fmtUsd(down)}, ипотека ${fmtUsd(price - down)} под ${c.mortgageRate.toStringAsFixed(1)}% '
+        '(платёж ${fmtUsd(payment)}/мес, PTI ${(pti * 100).round()}%). Владение ${fmtUsd(price * Balance.homeOwnershipCostPct / 100 / 12)}/мес, аренда больше не нужна.',
+        'milestone'));
+    _checkEnd();
+  }
+
+  /// Купить арендную недвижимость за полную стоимость (кэш). Вакансия 7% и ремонт 1%/год.
+  void buyRental() {
+    if (!_actionGuard() || !c.realEstate) return;
+    final price = rentalPrice;
+    if (cash < price) {
+      log.add(GameLogEntry(month, 'На арендную недвижимость нужно ${fmtUsd(price)} — не хватает.', 'info'));
+      return;
+    }
+    _useAction();
+    cash -= price;
+    rentalValue += price;
+    goodDecisions++;
+    log.add(GameLogEntry(
+        month,
+        'Купил арендную недвижимость за ${fmtUsd(price)}: рента ${fmtUsd(price * c.realEstateYield / 100 / 12 * (1 - Balance.rentalVacancyPct / 100))}/мес '
+        '(после вакансии ${Balance.rentalVacancyPct.round()}%), ремонт ${fmtUsd(price * Balance.rentalRepairPct / 100 / 12)}/мес.',
+        'milestone'));
+    _checkEnd();
+  }
+
+  /// Открыть/купить бизнес: стоимость businessPriceExpensesMult × расходы,
+  /// доходность businessYieldBasePct + businessYieldPerInitiativePct × Инициативность,
+  /// риск спроса ±σ, OPEX 2%/год.
+  void buyBusiness() {
+    if (!_actionGuard() || !businessAvailable) return;
+    final price = businessPrice;
+    if (cash < price) {
+      log.add(GameLogEntry(month, 'На бизнес нужно ${fmtUsd(price)} — не хватает.', 'info'));
+      return;
+    }
+    _useAction();
+    cash -= price;
+    businessValue += price;
+    goodDecisions++;
+    log.add(GameLogEntry(
+        month,
+        'Открыл бизнес за ${fmtUsd(price)}: доходность ${businessYieldPct.toStringAsFixed(1)}% годовых (спрос меняется ±${(Balance.businessDemandSigma * 100).round()}% в месяц), '
+        'OPEX ${fmtUsd(price * Balance.businessOpexPct / 100 / 12)}/мес.',
+        'milestone'));
+    _checkEnd();
+  }
+
+  /// Доступна ли благотворительность сейчас (кулдаун 6 мес и хватает наличных).
+  int get charityCooldownLeft => math.max(0, Balance.charityCooldownMonths - (month - lastCharityMonth));
+  bool get canDonate => charityCooldownLeft == 0 && cash >= monthlyIncome * Balance.charityShareIncome;
+
+  /// Благотворительность (Cashflow): 1 действие, 15% дохода, кулдаун 6 мес →
+  /// харизма +0.1 и 2 кубика (сумма) на 3 хода.
+  void donate() {
+    if (!_actionGuard()) return;
+    final wait = charityCooldownLeft;
+    if (wait > 0) {
+      log.add(GameLogEntry(month, 'Благотворительность доступна раз в ${Balance.charityCooldownMonths} мес. Ждать ещё $wait мес.', 'info'));
+      return;
+    }
+    final amount = monthlyIncome * Balance.charityShareIncome;
+    if (cash < amount) {
+      log.add(GameLogEntry(month, 'На благотворительность нужно ${fmtUsd(amount)} наличными — не хватает.', 'info'));
+      return;
+    }
+    _useAction();
+    cash -= amount;
+    charityTurns = Balance.charityTurns;
+    lastCharityMonth = month;
+    skills[Skill.charisma] = math.min(Balance.skillMax, skills[Skill.charisma]! + Balance.charityCharisma);
+    goodDecisions++;
+    log.add(GameLogEntry(
+        month,
+        'Благотворительность: пожертвовал ${fmtUsd(amount)} (${(Balance.charityShareIncome * 100).round()}% дохода). Следующие ${Balance.charityTurns} хода — 2 кубика; харизма +${Balance.charityCharisma}. Повторно — через ${Balance.charityCooldownMonths} мес.',
+        'action'));
+    _checkEnd();
+  }
+
+  /// Цена +1.0 навыка: (studyPriceBase + studyPricePerLevel × текущий уровень) × месячные расходы
+  /// (0.15 → 0.20 × расходов по мере роста навыка).
+  double studyPricePerPoint(Skill s) {
+    final level = skills[s] ?? 0.0;
+    final share = math.min(Balance.studyPriceMax, Balance.studyPriceBase + Balance.studyPricePerLevel * level);
+    return share * monthlyExpenses;
+  }
+
+  /// Стоимость обучения [s] на [amount] (с учётом потолка 10.0).
+  double studyCostFor(Skill s, double amount) {
+    final room = math.max(0.0, Balance.skillMax - (skills[s] ?? 0.0));
+    final eff = math.min(amount, room);
+    return eff * studyPricePerPoint(s);
+  }
+
+  /// Прокачать навык [s] на [amount] (1 действие): цена 0.15–0.20 × расходов за +1.0;
+  /// карьера сразу повышает оклад на careerStudySalaryBonusPct % за +1.0 (брутто).
+  bool study(Skill s, double amount) {
+    if (!_actionGuard()) return false;
+    final room = Balance.skillMax - skills[s]!;
+    final eff = math.min(amount, room);
+    if (eff <= 0.001) return false;
+    final cost = eff * studyPricePerPoint(s);
+    _useAction();
+    if (cash >= cost) {
+      cash -= cost;
+    } else {
+      spend(cost, reason: 'обучение');
+    }
+    skills[s] = math.min(Balance.skillMax, skills[s]! + eff);
+    studyCount++;
+    if (s == Skill.career) {
+      final bonusPct = Balance.careerStudySalaryBonusPct * eff;
+      grossIncome *= 1 + bonusPct / 100;
+      _recalcNet();
+      log.add(GameLogEntry(
+          month,
+          'Прошёл обучение: ${s.ruName} +${eff.toStringAsFixed(1)} (теперь ${skills[s]!.toStringAsFixed(1)} из 10) за ${fmtUsd(cost)}. Оклад сразу +${bonusPct.toStringAsFixed(1)}% (нетто ${fmtUsd(monthlyIncome)}/мес).',
+          'action'));
+    } else {
+      log.add(GameLogEntry(month, 'Прошёл обучение: ${s.ruName} +${eff.toStringAsFixed(1)} (теперь ${skills[s]!.toStringAsFixed(1)} из 10) за ${fmtUsd(cost)}.', 'action'));
+    }
+    _checkEnd();
+    return true;
+  }
+
+  // ---------- Механики v3: расширенные финансы (режим expanded) ----------
+
+  static InsuranceKind? _insuranceKindByName(String name) {
+    for (final k in InsuranceKind.values) {
+      if (k.name == name) return k;
+    }
+    return null;
+  }
+
+  /// Перевод из наличных в конверт цели. Не тратит действие; конверт не виден
+  /// обычным тратам и [spend]. Возвращает true, если перевод прошёл.
+  bool stash(EnvelopeGoal goal, double amount) {
+    if (!expanded || !_guard()) return false;
+    if (amount <= 0.01 || amount > cash + 1e-9) return false;
+    final a = math.min(amount, cash);
+    cash -= a;
+    envelopes[goal] = (envelopes[goal] ?? 0.0) + a;
+    log.add(GameLogEntry(month,
+        'В конверт «${goal.ruName}» отложено ${fmtUsd(a)} (в конверте ${fmtUsd(envelopes[goal]!)}). Обычные траты его не видят.', 'action'));
+    return true;
+  }
+
+  /// Отпуск: 1 действие, стоимость 20% месячных расходов из конверта «Отпуск»
+  /// и наличных; стресс −30. При стрессе ≥ 70 на закрытии месяца — выгорание
+  /// (доход −20% на 2 мес., как в классике).
+  bool rest() {
+    if (!expanded || !_actionGuard()) return false;
+    final cost = restCost;
+    if (cost <= 0.01) return false;
+    final env = envelopes[EnvelopeGoal.vacation] ?? 0.0;
+    final fromEnv = math.min(cost, env);
+    final fromCash = cost - fromEnv;
+    if (cash + 1e-9 < fromCash) {
+      log.add(GameLogEntry(month,
+          'На отпуск нужно ${fmtUsd(cost)}: в конверте «Отпуск» ${fmtUsd(fromEnv)}, наличных не хватает ${fmtUsd(fromCash - cash)}.', 'info'));
+      return false;
+    }
+    _useAction();
+    envelopes[EnvelopeGoal.vacation] = env - fromEnv;
+    cash -= fromCash;
+    final before = stress;
+    stress = math.max(0.0, stress - Balance.restStressRelief);
+    goodDecisions++;
+    log.add(GameLogEntry(month,
+        'Отпуск за ${fmtUsd(cost)} (из конверта ${fmtUsd(fromEnv)}, наличными ${fmtUsd(fromCash)}): стресс ${before.round()} → ${stress.round()}/100.', 'action'));
+    return true;
+  }
+
+  /// Взять с кредитной карты (1 действие): лимит = оклад × (0.25 + рейтинг/100).
+  /// Нельзя при неоплаченных счетах. До первой получки — 0%, иначе 32% годовых.
+  bool borrowCard(double amount) {
+    if (!expanded || !_actionGuard()) return false;
+    if (amount <= 0.01) return false;
+    if (unpaidBills > 0.01) {
+      log.add(GameLogEntry(month, 'Карта недоступна: сначала погасите неоплаченные счета (${fmtUsd(unpaidBills)}).', 'info'));
+      return false;
+    }
+    if (cardDebt + amount > cardLimit + 1e-6) {
+      log.add(GameLogEntry(month,
+          'Лимит карты ${fmtUsd(cardLimit)} (рейтинг ${creditRating.round()}/100): доступно ${fmtUsd(math.max(0.0, cardLimit - cardDebt))}, запрошено ${fmtUsd(amount)}.', 'info'));
+      return false;
+    }
+    _useAction();
+    cash += amount;
+    cardDebt += amount;
+    totalBorrowed += amount;
+    log.add(GameLogEntry(month,
+        'С кредитной карты снято ${fmtUsd(amount)} (долг ${fmtUsd(cardDebt)} из лимита ${fmtUsd(cardLimit)}). Полное погашение до получки — 0%; иначе ${Balance.cardAprPct.round()}% годовых и платёж ${(Balance.cardMinPaymentShare * 100).round()}%/мес.', 'action'));
+    return true;
+  }
+
+  /// Микрозаём (МФО, 1 действие): до 25% оклада, один заём, 240% годовых (20%/мес),
+  /// гасится на ближайшей получке. Нельзя при неоплаченных счетах и поверх другого МФО.
+  bool borrowMfi(double amount) {
+    if (!expanded || !_actionGuard()) return false;
+    if (amount <= 0.01) return false;
+    if (unpaidBills > 0.01) {
+      log.add(GameLogEntry(month, 'МФО недоступно: сначала погасите неоплаченные счета (${fmtUsd(unpaidBills)}).', 'info'));
+      return false;
+    }
+    if (microLoan > 0.01) {
+      log.add(GameLogEntry(month, 'МФО не выдаёт второй заём поверх действующего (долг ${fmtUsd(microLoan)}).', 'info'));
+      return false;
+    }
+    if (amount > mfiMax + 1e-6) {
+      log.add(GameLogEntry(month, 'Микрозаём ограничен ${(Balance.mfiMaxIncomeShare * 100).round()}% оклада — это ${fmtUsd(mfiMax)}.', 'info'));
+      return false;
+    }
+    _useAction();
+    cash += amount;
+    microLoan += amount;
+    totalBorrowed += amount;
+    log.add(GameLogEntry(month,
+        'Микрозаём ${fmtUsd(amount)} под ${Balance.mfiAprPct.round()}% годовых (${(Balance.mfiAprPct / 12).round()}%/мес). Гасится на ближайшей получке.', 'action'));
+    return true;
+  }
+
+  /// Погасить из наличных: счета → МФО → карта. Тратит 1 действие, если что-то погашено.
+  bool repayExpandedDebts() {
+    if (!expanded || !_guard()) return false;
+    if (cash <= 0.01 || financePlusDebt <= 0.01) return false;
+    if (actionsLeft <= 0) {
+      _actionGuard();
+      return false;
+    }
+    final billsPaid = math.min(unpaidBills, cash);
+    var left = cash - billsPaid;
+    final microPaid = math.min(microLoan, left);
+    left -= microPaid;
+    final cardPaid = math.min(cardDebt, left);
+    final total = billsPaid + microPaid + cardPaid;
+    if (total <= 0.01) return false;
+    final before = financePlusDebt;
+    _useAction();
+    cash -= total;
+    unpaidBills = math.max(0.0, unpaidBills - billsPaid);
+    microLoan = math.max(0.0, microLoan - microPaid);
+    cardDebt = math.max(0.0, cardDebt - cardPaid);
+    if (unpaidBills < 0.01) unpaidBills = 0;
+    if (microLoan < 0.01) microLoan = 0;
+    if (cardDebt < 0.01) cardDebt = 0;
+    goodDecisions++;
+    log.add(GameLogEntry(month,
+        'Погашено из наличных ${fmtUsd(total)}: счета ${fmtUsd(billsPaid)}, МФО ${fmtUsd(microPaid)}, карта ${fmtUsd(cardPaid)}. Осталось ${fmtUsd(math.max(0.0, before - total))}.', 'action'));
+    _checkEnd();
+    return true;
+  }
+
+  /// Включить/выключить полис страхования. При включении первый взнос (1% оклада)
+  /// списывается сразу за текущий месяц; выключение бесплатно и действует на будущие месяцы.
+  bool toggleInsurance(InsuranceKind kind) {
+    if (!expanded || !_guard()) return false;
+    if (insurancePolicies.contains(kind)) {
+      insurancePolicies.remove(kind);
+      log.add(GameLogEntry(month, 'Полис «${kind.ruName}» отключён: взносы больше не начисляются, выплат не будет.', 'action'));
+      return true;
+    }
+    final premium = insurancePremiumPerKind;
+    if (cash + 1e-9 < premium) {
+      log.add(GameLogEntry(month, 'Для полиса «${kind.ruName}» нужен первый взнос ${fmtUsd(premium)} наличными — не хватает.', 'info'));
+      return false;
+    }
+    cash -= premium;
+    insurancePolicies.add(kind);
+    log.add(GameLogEntry(month,
+        'Полис «${kind.ruName}» активен: первый взнос ${fmtUsd(premium)} списан сейчас, далее ${fmtUsd(premium)}/мес. Франшиза ${fmtUsd(insuranceDeductible)}, лимит выплаты ${fmtUsd(insuranceLimit)}.', 'action'));
+    return true;
+  }
+
+  /// Страховой случай (идемпотентно по eventId): ущерб [gross], покрытие полиса =
+  /// min(лимит, max(0, ущерб − франшиза)); остаток — из наличных, нехватка → неоплаченный счёт.
+  /// Возвращает сумму, которая легла на игрока (после покрытия); 0 — если случай уже обработан.
+  double insuranceLoss(String eventId, String kind, double gross) {
+    if (!expanded || gross <= 0) return 0;
+    if (!_claims.add(eventId)) return 0;
+    final policy = _insuranceKindByName(kind);
+    final insured = policy != null && insurancePolicies.contains(policy);
+    final covered = insured ? math.min(insuranceLimit, math.max(0.0, gross - insuranceDeductible)) : 0.0;
+    final net = gross - covered;
+    final paid = math.min(math.max(0.0, cash), net);
+    cash -= paid;
+    final toBills = net - paid;
+    if (toBills > 0.01) unpaidBills += toBills;
+    addStress(Balance.arrearsStress, reason: 'страховой случай');
+    log.add(GameLogEntry(
+        month,
+        'Страховой случай «${policy?.ruName ?? kind}»: ущерб ${fmtUsd(gross)}, ${insured ? 'полис покрыл ${fmtUsd(covered)} (франшиза ${fmtUsd(insuranceDeductible)})' : 'полиса нет — платим сами'}. '
+        'Из наличных ${fmtUsd(paid)}${toBills > 0.01 ? ', в неоплаченные счета ${fmtUsd(toBills)}' : ''}.',
+        'expense'));
+    return net;
+  }
+
+  void setAutoReserve(bool on) {
+    if (!expanded) return;
+    autoReserve = on;
+    log.add(GameLogEntry(month,
+        on ? 'Автоправило включено: ${(Balance.autoReserveShare * 100).round()}% оклада в конверт «Подушка» на каждой получке (если нет просрочек).' : 'Автоправило «в подушку» выключено.',
+        'info'));
+  }
+
+  void setAutoInvest(bool on) {
+    if (!expanded) return;
+    autoInvest = on;
+    log.add(GameLogEntry(month,
+        on ? 'Автоправило включено: до ${(Balance.autoInvestShare * 100).round()}% оклада во вклад, оставляя наличные на расходы (если нет просрочек).' : 'Автоправило «во вклад» выключено.',
+        'info'));
+  }
+
+  void setSubscription(bool on) {
+    if (!expanded) return;
+    subscriptionPct = on ? Balance.subscriptionPct : 0.0;
+    log.add(GameLogEntry(month,
+        on ? 'Подписки включены: ${Balance.subscriptionPct.round()}% оклада (${fmtUsd(monthlyIncome * Balance.subscriptionPct / 100)}/мес) в обязательных расходах.' : 'Подписки отключены: со следующего месяца не начисляются.',
+        'info'));
+  }
+
+  /// Списать сумму с наличных в счёт долга (не уходя в минус). Возвращает уплаченное.
+  double _cashPay(double due) {
+    if (due <= 0.01 || cash <= 0.001) return 0;
+    final paid = math.min(cash, due);
+    cash -= paid;
+    return paid;
+  }
+
+  /// Закрытие месяца в режиме «Расширенные финансы»:
+  /// начисления (оклад, пассив, проценты) → обязательные счета (расходы, премии, подписки)
+  /// → платежи из наличных по приоритету (счета → МФО → карта → проценты старых долгов)
+  /// → просрочки/рейтинг/стабильность → автоправила только на свободный остаток
+  /// → стресс/выгорание → отчёт и проверка финала.
+  void _boardPaydayExpanded() {
+    month++;
+    actionsLeft = Balance.actionsPerMonth;
+    final ia = c.inflation;
+    final inflMonth = math.pow(1 + ia / 100, 1 / 12).toDouble();
+    cpi *= inflMonth;
+
+    // Асимметричная инфляция: расходы 1.0·ia, аренда 0.8·ia, доход 0.7·ia с лагом 2 мес.
+    baseExpenses *= math.pow(1 + ia * Balance.expensesIndexShare / 100, 1 / 12).toDouble();
+    rentMonthly *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
+    if (ownsHome && homeValue > 0) homeValue *= inflMonth;
+    if (rentalValue > 0) rentalValue *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
+
+    // FX / золото.
+    final fxMonth = math.pow((1 + ia / 100) / (1 + Balance.worldInflationAnchorPct / 100), 1 / 12).toDouble();
+    fxIndex *= fxMonth;
+    if (gold > 0) gold *= fxMonth;
+
+    // Индексация дохода 0.7 × ia с лагом 2 месяца.
+    if (month > Balance.incomeLagMonths && ia != 0) {
+      grossIncome *= math.pow(1 + ia * Balance.incomeIndexShare / 100, 1 / 12).toDouble();
+      _recalcNet();
+    }
+
+    // Годовой пересмотр зарплаты (раз в 12 получок).
+    if (month > 1 && (month - 1) % 12 == 0) {
+      final bump = math.max(0.0, skills[Skill.career]! / Balance.skillMax) * (Balance.careerAnnualGrowthPct / 100) * genderCareerFactor;
+      if (bump > 0) {
+        grossIncome *= 1 + bump;
+        _recalcNet();
+        final genderNote = gender == Gender.female && genderCareerFactor < 0.999
+            ? ' · поправка на гендерный разрыв страны ×${genderCareerFactor.toStringAsFixed(2)}'
+            : '';
+        log.add(GameLogEntry(month, 'Годовой пересмотр зарплаты: +${(bump * 100).toStringAsFixed(1)}% (карьера$genderNote).', 'income'));
+      }
+    }
+
+    // Спрос на бизнес.
+    businessDemandFactor = businessValue > 0
+        ? (1 + Balance.businessDemandSigma * _randn()).clamp(0.4, 1.6).toDouble()
+        : 1.0;
+
+    // 1. Начисления: проценты по вкладу и рыночная переоценка акций.
+    final depInterest = depositMonthlyInterest;
+    if (depInterest > 0) {
+      deposit += depInterest;
+      totalInterestEarned += depInterest;
+    }
+    if (stocks > 0) {
+      final mu = c.stockReturn / 100 / 12;
+      final sigma = (c.stockVolatility / 100) / math.sqrt(12);
+      stocks = math.max(0, stocks * (1 + mu + sigma * _randn()));
+    }
+
+    // Оклад и чистый пассив поступают на счёт.
+    final pGross = passiveIncomeGross;
+    final pTax = pGross * passiveTaxRate;
+    final pNet = pGross - pTax;
+    final salary = monthlyIncome;
+    final incomeReceived = salary + pNet;
+    cash += incomeReceived;
+
+    // 2. Обязательные начисления месяца: расходы, страховые премии, подписки.
+    final premiums = insurancePremiumMonthly;
+    final subs = subscriptionMonthly;
+    final expenses = monthlyExpenses;
+    final charged = expenses + premiums + subs;
+    lastSalary = salary;
+    lastPassive = pNet;
+
+    // 3. Платежи из наличных по приоритету. Конверты и вклады не трогаем автоматически.
+    _missedThisMonth.clear();
+    var debtPaid = 0.0;
+    var interestCharged = 0.0;
+
+    // 3.1. Текущие счета (включая прошлые неоплаченные). В «платежи по займам» не входят.
+    unpaidBills += charged;
+    final billsDue = unpaidBills;
+    final billsPaid = _cashPay(billsDue);
+    unpaidBills -= billsPaid;
+    if (unpaidBills > 0.01) {
+      _missedThisMonth.add('bills');
+    } else {
+      unpaidBills = 0;
+    }
+
+    // 3.2. МФО: 20%/мес, гасится на ближайшей получке.
+    if (microLoan > 0.01) {
+      final interest = microLoan * Balance.mfiAprPct / 100 / 12;
+      microLoan += interest;
+      interestCharged += interest;
+      final paid = _cashPay(microLoan);
+      microLoan -= paid;
+      debtPaid += paid;
+      if (microLoan > 0.01) {
+        _missedThisMonth.add('micro');
+      } else {
+        microLoan = 0;
+      }
+    }
+
+    // 3.3. Карта: минимальный платёж 5%, затем 32% годовых на остаток
+    // (грейс — полное погашение до первой получки).
+    if (cardDebt > 0.01) {
+      final due = math.min(cardDebt, math.max(1.0, cardDebt * Balance.cardMinPaymentShare));
+      final paid = _cashPay(due);
+      cardDebt -= paid;
+      debtPaid += paid;
+      if (paid + 0.01 < due) _missedThisMonth.add('card');
+      if (cardDebt > 0.01) {
+        final interest = cardDebt * Balance.cardAprPct / 100 / 12;
+        cardDebt += interest;
+        interestCharged += interest;
+      } else {
+        cardDebt = 0;
+      }
+    }
+
+    // 3.4. Проценты по классическим долгам (банк, потреб., ипотека) — каскадом, как в классике.
+    var legacyInterest = 0.0;
+    if (consumerDebt > 0.01 || bankLoan > 0.01 || mortgageDebt > 0.01) {
+      legacyInterest = consumerDebt * c.lendingRate / 100 / 12 + bankLoan * bankRate / 100 / 12 + mortgageDebt * c.mortgageRate / 100 / 12;
+      if (legacyInterest > 0.01) {
+        spend(legacyInterest, reason: 'проценты по кредитам');
+        if (unpaidBills > 0.01) _missedThisMonth.add('bills');
+      }
+    }
+    final totalInterest = interestCharged + legacyInterest;
+
+    // 4. Просрочки, рейтинг и стабильность.
+    final missed = _missedThisMonth.isNotEmpty;
+    if (missed) {
+      overdueMonths++;
+      arrearsMonthsTotal++;
+      stableMonths = 0;
+    } else {
+      overdueMonths = 0;
+      stableMonths++;
+    }
+    if (missed) {
+      creditRating = (creditRating - Balance.ratingMissPenalty).clamp(0.0, Balance.ratingMax).toDouble();
+    } else {
+      final discBonus = (skills[Skill.discipline]! / Balance.ratingDisciplineDivisor).floorToDouble();
+      final reserveOk = (envelopes[EnvelopeGoal.reserve] ?? 0.0) >= expenses;
+      creditRating = (creditRating + Balance.ratingBaseBonus + discBonus + (reserveOk ? Balance.ratingReserveBonus : 0.0))
+          .clamp(0.0, Balance.ratingMax)
+          .toDouble();
+    }
+
+    // 5. Автоправила — только на свободный остаток и только без просрочек.
+    lastAutoTransfers = 0;
+    if (!missed) {
+      if (autoReserve) {
+        final v = math.min(math.max(0.0, cash), salary * Balance.autoReserveShare);
+        if (v > 0.01) {
+          cash -= v;
+          envelopes[EnvelopeGoal.reserve] = (envelopes[EnvelopeGoal.reserve] ?? 0.0) + v;
+          lastAutoTransfers += v;
+        }
+      }
+      if (autoInvest) {
+        final v = math.min(math.max(0.0, cash - expenses), salary * Balance.autoInvestShare);
+        if (v > 0.01) {
+          cash -= v;
+          deposit += v;
+          lastAutoTransfers += v;
+        }
+      }
+    }
+
+    // 6. Статистика качества решений (как в классике).
+    final netFlow = incomeReceived - expenses - premiums - subs - totalInterest;
+    _evaluatedMonths++;
+    _flowSum += netFlow;
+    _incomeSum += salary;
+    if (netFlow < 0) _negativeFlowMonths++;
+    if (cash > Balance.idleCashPillows * expenses) _idleCashMonths++;
+    peakDti = math.max(peakDti, dtiNow);
+
+    // 7. Стресс, просрочки и выгорание.
+    final res = skills[Skill.resilience]!;
+    final drift = math.max(0.0, Balance.stressMonthlyBase - Balance.stressMonthlyPerResilience * res);
+    stress = (stress + drift).clamp(0.0, Balance.stressMax).toDouble();
+    if (missed) addStress(Balance.arrearsStress, reason: 'просрочка');
+    if (burnoutMonths > 0) {
+      burnoutMonths--;
+      if (burnoutMonths == 0) {
+        grossIncome /= (1 - Balance.burnoutIncomeDropPct / 100);
+        _recalcNet();
+        log.add(GameLogEntry(month, 'Восстановление после выгорания: доход снова полный (${fmtUsd(monthlyIncome)}/мес).', 'income'));
+      }
+    } else if (stress > Balance.burnoutThreshold) {
+      grossIncome *= 1 - Balance.burnoutIncomeDropPct / 100;
+      _recalcNet();
+      burnoutMonths = Balance.burnoutMonths;
+      stress = Balance.stressBurnoutRecovery;
+      log.add(GameLogEntry(month, 'Выгорание: доход −${Balance.burnoutIncomeDropPct.round()}% на ${Balance.burnoutMonths} мес. Отпуск и устойчивость снижают стресс.', 'expense'));
+    }
+
+    // 8. Отчёт за месяц.
+    lastReportMonth = month;
+    lastIncome = incomeReceived;
+    lastChargedCosts = charged;
+    lastInterest = totalInterest;
+    lastDebtPaid = debtPaid;
+    lastUnpaid = unpaidBills + cardDebt + microLoan;
+
+    final missedNote = missed ? ' ПРОСРОЧКА: ${_missedThisMonth.join(', ')}.' : '';
+    log.add(GameLogEntry(
+        month,
+        'Получка (ход $boardTurns): доход ${fmtUsd(incomeReceived)} (оклад ${fmtUsd(salary)}, пассив ${fmtUsd(pNet)}), '
+        'начислено ${fmtUsd(charged)} (расходы ${fmtUsd(expenses)}, страховки ${fmtUsd(premiums)}, подписки ${fmtUsd(subs)}), '
+        'проценты ${fmtUsd(totalInterest)}, платежи по займам ${fmtUsd(debtPaid)}, автопереводы ${fmtUsd(lastAutoTransfers)}. '
+        'Рейтинг ${creditRating.round()}/100, стресс ${stress.round()}/100.$missedNote',
+        'income'));
+    _checkEnd();
+  }
+
+  // ---------- Завершение ----------
+  void _checkEnd() {
+    if (finished) return;
+    if (expanded) {
+      // Расширенный режим: банкротство — только 2 месяца просрочек подряд
+      // (без «плавающего» порога долга); свобода — пассив покрывает обязательные
+      // расходы и платежи и ≥ freedomStableMonths месяцев подряд без просрочек.
+      if (overdueMonths >= Balance.bankruptcyOverdueMonths) {
+        bankrupt = true;
+        _finish(freedom: false, bankrupt: true, reason: 'bankrupt_overdue');
+        return;
+      }
+      if (passiveIncome >= freedomTarget && freedomTarget > 0 && month >= 1 && stableMonths >= Balance.freedomStableMonths) {
+        freedom = true;
+        _finish(freedom: true, bankrupt: false, reason: 'freedom');
+      }
+      return;
+    }
+    if (overdueMonths >= Balance.bankruptcyOverdueMonths) {
+      bankrupt = true;
+      _finish(freedom: false, bankrupt: true, reason: 'bankrupt_overdue');
+      return;
+    }
+    if (consumerDebt + bankLoan > maxConsumerDebt) {
+      bankrupt = true;
+      _finish(freedom: false, bankrupt: true, reason: 'bankrupt');
+      return;
+    }
+    if (passiveIncome >= monthlyExpenses && monthlyExpenses > 0 && month >= 1) {
+      freedom = true;
+      _finish(freedom: true, bankrupt: false, reason: 'freedom');
+    }
+  }
+
+  /// Подвести итоги после 24-го месяца (когда игрок закончил действия).
+  void finishTime() {
+    if (finished) return;
+    if (!isTimeUp) return;
+    _finish(freedom: false, bankrupt: false, reason: 'time');
+  }
+
+  void _finish({required bool freedom, required bool bankrupt, required String reason}) {
+    if (finished) return;
+    this.freedom = freedom;
+    this.bankrupt = bankrupt;
+    finishReason = reason;
+    finished = true;
+    if (freedom) {
+      log.add(GameLogEntry(
+          month,
+          expanded
+              ? '★ Пассивный доход ${fmtUsd(passiveIncome)} ≥ обязательных расходов и платежей ${fmtUsd(freedomTarget)} · $stableMonths мес. без просрочек — финансовая свобода!'
+              : '★ Пассивный доход ${fmtUsd(passiveIncome)} ≥ расходов ${fmtUsd(monthlyExpenses)} — финансовая свобода!',
+          'milestone'));
+    } else if (bankrupt) {
+      log.add(GameLogEntry(
+          month,
+          reason == 'bankrupt_overdue'
+              ? '✕ Две просрочки подряд — банкротство.'
+              : '✕ Долг (потреб. + банк) превысил ${Balance.bankruptcyDebtToIncome.round()} годовых доходов — банкротство.',
+          'milestone'));
+    } else if (reason == 'time') {
+      log.add(GameLogEntry(month, '■ $monthsTarget месяца позади. Итог подведён.', 'milestone'));
+    }
+  }
+
+  // ---------- Балл партии (0–100; веса в сумме 1.00) ----------
+  double get skillsAvg => skills.values.reduce((a, b) => a + b) / Skill.values.length;
+
+  /// Средняя норма сбережений за партию = Σ(доход+пассив−расходы−проценты) / Σ(доход).
+  double get savingsRateAvg => _evaluatedMonths == 0 || _incomeSum <= 0 ? 0.0 : _flowSum / _incomeSum;
+  double get negativeFlowShare => _evaluatedMonths == 0 ? 0.0 : _negativeFlowMonths / _evaluatedMonths;
+  double get positiveFlowShare => 1 - negativeFlowShare;
+  double get idleCashShare => _evaluatedMonths == 0 ? 0.0 : _idleCashMonths / _evaluatedMonths;
+
+  /// Качество решений (0…1): 40% норма сбережений + 20% месяцы без минуса
+  /// + 20% низкий пик DTI + 20% отсутствие простоя кэша (> 3 подушки).
+  double get decisionQuality {
+    if (_evaluatedMonths == 0) return 0.6;
+    final sav = (savingsRateAvg / Balance.savingsRateTarget).clamp(0.0, 1.0).toDouble();
+    final pos = positiveFlowShare.clamp(0.0, 1.0).toDouble();
+    final dtiPart = 1 - peakDti.clamp(0.0, 1.0).toDouble();
+    final idlePart = 1 - idleCashShare.clamp(0.0, 1.0).toDouble();
+    return (sav * 0.4 + pos * 0.2 + dtiPart * 0.2 + idlePart * 0.2).clamp(0.0, 1.0).toDouble();
+  }
+
+  /// Компоненты балла (0…1); порядок совпадает с Balance.scoreWeights:
+  /// свобода, капитал, подушка, навыки, время, качество решений.
+  Map<String, double> get scoreComponents => {
+        'freedom': freedomProgress,
+        'capital': (netWorth / math.max(1.0, Balance.capitalScaleAnnualIncomes * monthlyIncome * 12)).clamp(0.0, 1.0).toDouble(),
+        'cushion': (pillowMonths / Balance.cushionTargetMonths).clamp(0.0, 1.0).toDouble(),
+        'skills': (skillsAvg / Balance.skillMax).clamp(0.0, 1.0).toDouble(),
+        'time': (month / monthsTarget).clamp(0.0, 1.0).toDouble(),
+        'decisions': decisionQuality,
+      };
+
+  /// Прогресс-балл для итогов (0–100). Сумма весов = 1.00.
+  int get score {
+    final comps = scoreComponents;
+    final keys = ['freedom', 'capital', 'cushion', 'skills', 'time', 'decisions'];
+    final weights = [
+      Balance.scoreFreedom,
+      Balance.scoreCapital,
+      Balance.scoreCushion,
+      Balance.scoreSkills,
+      Balance.scoreTime,
+      Balance.scoreDecisions,
+    ];
+    var s = 0.0;
+    for (var i = 0; i < keys.length; i++) {
+      s += (comps[keys[i]] ?? 0.0) * weights[i];
+    }
+    var pts = s * 100;
+    if (bankrupt) pts = math.min(pts, Balance.bankruptCap.toDouble());
+    if (freedom) pts = math.max(pts, Balance.freedomFloor.toDouble());
+    return pts.round().clamp(0, 100);
+  }
+
+  // ---------- Случайные события ----------
+  GameEvent? drawEvent() {
+    final deck = buildEventDeck(this);
+    final fresh = deck.where((e) => !_recentEvents.contains(e.id)).toList();
+    final pool = fresh.isNotEmpty ? fresh : deck;
+    if (pool.isEmpty) return null;
+    final ev = pool[rng.nextInt(pool.length)];
+    _recentEvents.add(ev.id);
+    if (_recentEvents.length > 6) _recentEvents.removeAt(0);
+    return ev;
+  }
+
+  GameEvent buildDoodadCard() {
+    final cost = monthlyIncome * (0.06 + rng.nextDouble() * 0.06);
+    final discipline = skills[Skill.discipline]!;
+    final resist = discipline >= Balance.doodadResistThreshold;
+    return GameEvent(
+      id: 'doodad',
+      title: 'Импульсивная покупка',
+      text: 'Хочется потратить ${fmtUsd(cost)} на то, без чего можно обойтись. Дисциплина ${discipline.toStringAsFixed(1)} из 10 — это испытание.',
+      choices: [
+        EventChoice(
+          'Купить сейчас (${fmtUsd(cost)})',
+          (g) {
+            g.spend(cost, reason: 'импульсивная покупка');
+            g.skills[Skill.discipline] = math.max(0, g.skills[Skill.discipline]! - 0.2);
+            g.addStress(2, reason: 'импульсивная покупка');
+            g.badDecisions++;
+          },
+          result: 'Импульсивная трата ${fmtUsd(cost)}.',
+        ),
+        EventChoice(
+          resist
+              ? 'Устоять (дисциплина ≥ ${Balance.doodadResistThreshold.toStringAsFixed(1)} — легко)'
+              : 'Устоять',
+          (g) {
+            g.skills[Skill.discipline] = math.min(Balance.skillMax, g.skills[Skill.discipline]! + (resist ? 0.1 : 0.2));
+            g.addStress(-1, reason: 'самоконтроль');
+            g.goodDecisions++;
+          },
+          result: 'Устоял перед импульсом.',
+        ),
+      ],
+    );
+  }
+
+  /// Налог на прирост капитала при продаже по рыночной цене.
+  double _gainTax(double gain) => gain <= 0 ? 0.0 : gain * capitalGainsTaxRate;
+
+  GameEvent buildMarketCard() {
+    final roll = rng.nextDouble();
+    // Покупатель на арендную недвижимость (как «Market» в Cashflow).
+    if (rentalValue > 0 && roll < 0.5) {
+      final mult = 1.12 + rng.nextDouble() * 0.2;
+      final offer = rentalValue * mult;
+      final gain = offer - rentalValue;
+      final tax = _gainTax(gain);
+      return GameEvent(
+        id: 'market_rental',
+        title: 'Покупатель на вашу недвижимость',
+        text: 'Инвестор готов купить арендную квартиру за ${fmtUsd(offer)} (на ${((mult - 1) * 100).round()}% выше вложенного). Налог на прирост ${fmtUsd(tax)}.',
+        choices: [
+          EventChoice(
+            'Продать за ${fmtUsd(offer)}',
+            (g) {
+              final basis = g.rentalValue;
+              final t = _gainTax(offer - basis);
+              g.cash += offer - t;
+              g.rentalValue = 0;
+              g.goodDecisions++;
+              g.log.add(GameLogEntry(g.month, 'Продал арендную квартиру за ${fmtUsd(offer)} (вложено ${fmtUsd(basis)}, налог ${fmtUsd(t)}).', 'event'));
+            },
+            result: 'Недвижимость продана за ${fmtUsd(offer)} (налог ${fmtUsd(tax)}).',
+          ),
+          EventChoice('Оставить себе', (g) {}, result: 'Отказался продавать.'),
+        ],
+      );
+    }
+    // Покупатель на бизнес.
+    if (businessValue > 0 && roll < 0.85) {
+      final mult = 1.15 + rng.nextDouble() * 0.25;
+      final offer = businessValue * mult;
+      final gain = offer - businessValue;
+      final tax = _gainTax(gain);
+      return GameEvent(
+        id: 'market_business',
+        title: 'Покупатель на ваш бизнес',
+        text: 'Крупная компания готова выкупить бизнес за ${fmtUsd(offer)} (на ${((mult - 1) * 100).round()}% выше вложенного). Налог на прирост ${fmtUsd(tax)}.',
+        choices: [
+          EventChoice(
+            'Продать за ${fmtUsd(offer)}',
+            (g) {
+              final t = _gainTax(offer - g.businessValue);
+              g.cash += offer - t;
+              g.businessValue = 0;
+              g.goodDecisions++;
+              g.log.add(GameLogEntry(g.month, 'Бизнес продан за ${fmtUsd(offer)} (налог ${fmtUsd(t)}).', 'event'));
+            },
+            result: 'Бизнес продан за ${fmtUsd(offer)} (налог ${fmtUsd(tax)}).',
+          ),
+          EventChoice('Оставить себе', (g) {}, result: 'Отказался продавать бизнес.'),
+        ],
+      );
+    }
+    // Покупатель на акции.
+    if (stocks > 0 && roll < 0.45) {
+      final gainPct = 0.06 + rng.nextDouble() * 0.12;
+      final gain = stocks * gainPct;
+      final offer = stocks + gain;
+      final tax = _gainTax(gain);
+      return GameEvent(
+        id: 'market_stocks_buyer',
+        title: 'Покупатель на ваши акции',
+        text: 'Крупный фонд готов выкупить весь ваш портфель за ${fmtUsd(offer)} (+${(gainPct * 100).round()}% к текущей стоимости). Налог на прирост ${fmtUsd(tax)}.',
+        choices: [
+          EventChoice(
+            'Продать всё за ${fmtUsd(offer)}',
+            (g) {
+              final t = _gainTax(g.stocks * gainPct);
+              g.cash += offer - t;
+              g.stocks = 0;
+              g.goodDecisions++;
+              g.log.add(GameLogEntry(g.month, 'Акции проданы за ${fmtUsd(offer)} (налог ${fmtUsd(t)}).', 'event'));
+            },
+            result: 'Акции проданы за ${fmtUsd(offer)} (налог ${fmtUsd(tax)}).',
+          ),
+          EventChoice('Оставить портфель', (g) {}, result: 'Отказался продавать акции.'),
+        ],
+      );
+    }
+    if (stocks > 0 && roll < 0.8) {
+      final pct = (rng.nextDouble() * 0.16 + 0.04) * (rng.nextBool() ? -1 : 1);
+      final before = stocks;
+      return GameEvent(
+        id: 'market_move',
+        title: pct >= 0 ? 'Рынок акций вырос' : 'Рынок акций упал',
+        text: 'Индекс изменился на ${(pct * 100).toStringAsFixed(1)}% за период.',
+        choices: [
+          EventChoice(
+            'Держать позицию',
+            (g) {
+              g.stocks = math.max(0, g.stocks * (1 + pct));
+              g.log.add(GameLogEntry(g.month, 'Акции: ${fmtUsd(before)} → ${fmtUsd(g.stocks)} (${(pct * 100).toStringAsFixed(1)}%).', 'event'));
+            },
+            result: 'Портфель: ${fmtUsd(before)} → ${fmtUsd(math.max(0, before * (1 + pct)))}.',
+          ),
+          EventChoice(
+            'Зафиксировать 30%',
+            (g) {
+              final sell = g.stocks * 0.3;
+              g.cash += sell * (1 + pct);
+              g.stocks = (g.stocks - sell) * (1 + pct);
+              g.log.add(GameLogEntry(g.month, 'Зафиксировал 30% акций (${fmtUsd(sell * (1 + pct))}).', 'event'));
+            },
+            result: '30% продано, остальное в рынке.',
+          ),
+        ],
+      );
+    }
+    final bonus = 1.0 + (rng.nextDouble() < 0.5 ? 1.0 : -0.5);
+    final newRate = (c.depositRate + depositBonus + bonus);
+    return GameEvent(
+      id: 'market_rate',
+      title: 'Ставки на рынке',
+      text: 'Банковские ставки немного изменились: вклад теперь даёт ${newRate.toStringAsFixed(1)}% годовых (было ${depositRateNow.toStringAsFixed(1)}%).',
+      choices: [
+        EventChoice(
+          'Учесть в плане',
+          (g) {
+            g.depositBonus += bonus;
+            if (g.depositBonus < -c.depositRate * 0.5) g.depositBonus = -c.depositRate * 0.5;
+          },
+          result: 'Ставка по вкладу изменилась.',
+        ),
+      ],
+    );
+  }
+
+  GameEvent buildOpportunityCard() {
+    final kind = rng.nextInt(businessAvailable ? 4 : 3);
+    if (kind == 3 && businessAvailable) {
+      final price = businessPrice * 0.8;
+      return GameEvent(
+        id: 'opp_business',
+        title: 'Готовый бизнес со скидкой',
+        text: 'Продавец уезжает: бизнес за ${fmtUsd(price)} (обычно ${fmtUsd(businessPrice)}). Приносит около ${fmtUsd(price * businessYieldPct / 100 / 12)}/мес (доходность ${businessYieldPct.toStringAsFixed(1)}%, спрос ±${(Balance.businessDemandSigma * 100).round()}%, OPEX ${Balance.businessOpexPct.round()}%/год).',
+        choices: [
+          EventChoice(
+            'Купить бизнес (${fmtUsd(price)})',
+            (g) {
+              if (g.cash < price) {
+                g.log.add(GameLogEntry(g.month, 'Не хватило денег на бизнес.', 'info'));
+                return;
+              }
+              g.cash -= price;
+              g.businessValue += price;
+              g.goodDecisions++;
+            },
+            result: 'Куплен бизнес со скидкой.',
+          ),
+          EventChoice('Пропустить', (g) {}, result: 'Сделка пропущена.'),
+        ],
+      );
+    }
+    if (kind == 0) {
+      final price = monthlyExpenses * 1.2;
+      return GameEvent(
+        id: 'opp_deposit',
+        title: 'Выгодный вклад',
+        text: 'Банк предлагает срочный вклад под ${(c.depositRate + 1.5).toStringAsFixed(1)}% — можно положить ${fmtUsd(price)}.',
+        choices: [
+          EventChoice(
+            'Открыть вклад (${fmtUsd(price)})',
+            (g) {
+              final a = math.min(price, g.cash);
+              g.cash -= a;
+              g.deposit += a;
+              g.depositBonus += 1.5;
+              g.goodDecisions++;
+            },
+            result: 'Вклад пополнен, ставка +1,5 п.п.',
+          ),
+          EventChoice('Пропустить', (g) {}, result: 'Сделка пропущена.'),
+        ],
+      );
+    }
+    if (kind == 1 && c.realEstate) {
+      final price = rentalPrice * 0.85;
+      return GameEvent(
+        id: 'opp_realty',
+        title: 'Недвижимость со скидкой',
+        text: 'Продавец торопится: арендная квартира за ${fmtUsd(price)} (на 15% дешевле рынка). Рента после вакансии ${Balance.rentalVacancyPct.round()}% — около ${fmtUsd(price * c.realEstateYield / 100 / 12 * (1 - Balance.rentalVacancyPct / 100))}/мес, ремонт ${Balance.rentalRepairPct.round()}%/год.',
+        choices: [
+          EventChoice(
+            'Купить (${fmtUsd(price)})',
+            (g) {
+              final a = math.min(price, g.cash);
+              if (a < price * 0.99) {
+                g.log.add(GameLogEntry(g.month, 'Не хватило денег на квартиру.', 'info'));
+                return;
+              }
+              g.cash -= price;
+              g.rentalValue += price;
+              g.goodDecisions++;
+            },
+            result: 'Куплена арендная квартира со скидкой.',
+          ),
+          EventChoice('Пропустить', (g) {}, result: 'Сделка пропущена.'),
+        ],
+      );
+    }
+    final price = monthlyExpenses * 0.6;
+    return GameEvent(
+      id: 'opp_stocks',
+      title: 'Акции на распродаже',
+      text: 'Рынок просел: можно купить индексный фонд на ${fmtUsd(price)} с ожидаемой доходностью ~${c.stockReturn.toStringAsFixed(1)}% годовых (номинал, волатильность ${c.stockVolatility.toStringAsFixed(0)}%).',
+      choices: [
+        EventChoice(
+          'Купить (${fmtUsd(price)})',
+          (g) {
+            final a = math.min(price, g.cash);
+            g.cash -= a;
+            g.stocks += a;
+          },
+          result: 'Куплены акции на ${fmtUsd(price)}.',
+        ),
+        EventChoice('Пропустить', (g) {}, result: 'Сделка пропущена.'),
+      ],
+    );
+  }
+}
+
+String fmtUsd(double v) {
+  final neg = v < 0;
+  final x = v.abs().round();
+  final s = x.toString();
+  final buf = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) buf.write(' ');
+    buf.write(s[i]);
+  }
+  return '${neg ? '−' : ''}\$$buf';
+}
+
+String fmtPct(double v) => '${v.toStringAsFixed(1)}%';

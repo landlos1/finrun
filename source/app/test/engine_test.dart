@@ -1,0 +1,754 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:finrun/data/balance_data.dart';
+import 'package:finrun/data/countries_data.dart';
+import 'package:finrun/game/engine.dart';
+import 'package:finrun/game/events.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Country byIso(String iso) => kCountries.firstWhere((c) => c.iso == iso);
+
+/// Прожить один месяц: пройти через клетку «Получка» (10) и пропустить сделку.
+void advanceMonth(GameState g) {
+  g.boardPos = 8;
+  g.rollBoardDice(forced: 3);
+  if (g.boardCard != null) g.resolveBoardCard(1);
+}
+
+void main() {
+  test('все 12 стран доходят до финала на доске; наличные не уходят в минус', () {
+    for (final c in kCountries) {
+      final g = newGame(c, seed: 7);
+      var guard = 0;
+      while (!g.finished && guard < 6000) {
+        guard++;
+        if (g.boardCard != null) {
+          g.resolveBoardCard(0);
+        } else if (g.isTimeUp) {
+          g.finishTime();
+        } else {
+          g.rollBoardDice();
+        }
+        expect(g.cash, greaterThanOrEqualTo(-1e-9), reason: '${c.iso}: cash < 0');
+      }
+      expect(g.finished, isTrue, reason: '${c.iso} не завершилась');
+      expect(g.month, lessThanOrEqualTo(g.monthsTarget), reason: c.iso);
+      expect(g.log.isNotEmpty, isTrue);
+      expect(g.stress, inInclusiveRange(0, Balance.stressMax), reason: c.iso);
+    }
+  });
+
+  test('двухфазный бросок: rollDiceOnly не двигает фишку, advanceBoard двигает и разыгрывает клетку', () {
+    final g = newGame(byIso('USA'), seed: 1);
+    g.boardPos = 8;
+    final steps = g.rollDiceOnly(forced: 3);
+    expect(steps, 3);
+    expect(g.boardPos, 8, reason: 'rollDiceOnly только бросает кубик');
+    expect(g.month, 0);
+    expect(g.boardCard, isNull);
+    g.advanceBoard(steps);
+    expect(g.boardPos, 11);
+    expect(g.month, 1, reason: 'получка на 10 срабатывает при движении');
+    expect(g.boardCard, isNotNull, reason: 'клетка 11 — событие');
+  });
+
+  test('получка срабатывает и при остановке, и при прохождении мимо', () {
+    final g = newGame(byIso('USA'), seed: 1);
+    g.boardPos = 8;
+    final cashBefore = g.cash;
+    final res = g.rollBoardDice(forced: 3);
+    expect(res, 3);
+    expect(g.boardPos, 11);
+    expect(g.month, 1, reason: 'получка должна сработать при прохождении');
+    expect(g.cash, greaterThan(cashBefore));
+    expect(g.boardCard, isNotNull, reason: 'клетка 11 — сделка');
+
+    final g2 = newGame(byIso('USA'), seed: 1);
+    g2.boardPos = 8;
+    g2.rollBoardDice(forced: 2);
+    expect(g2.boardPos, 10);
+    expect(g2.month, 1);
+    expect(g2.boardCard, isNull);
+
+    final g3 = newGame(byIso('USA'), seed: 1);
+    g3.rollBoardDice(forced: 1);
+    expect(g3.month, 0);
+    expect(g3.boardCard, isNotNull);
+  });
+
+  test('лимит действий: 2 в месяц, обучение тратит действие, получка обнуляет счётчик', () {
+    final g = newGame(byIso('USA'), seed: 1);
+    expect(g.actionsLeft, Balance.actionsPerMonth);
+    expect(g.actionsLeft, 2);
+    g.cash = 100000;
+    final costHalf = g.studyCostFor(Skill.discipline, 0.5);
+    expect(costHalf, closeTo(0.5 * 0.15 * g.monthlyExpenses, 0.01));
+
+    expect(g.study(Skill.discipline, 0.5), isTrue);
+    expect(g.actionsLeft, 1);
+    expect(g.skills[Skill.discipline], closeTo(0.5, 1e-9));
+    expect(g.study(Skill.discipline, 0.5), isTrue);
+    expect(g.actionsLeft, 0);
+    expect(g.skills[Skill.discipline], closeTo(1.0, 1e-9));
+
+    // Третье действие в том же месяце невозможно.
+    final cashBefore = g.cash;
+    expect(g.study(Skill.literacy, 0.5), isFalse);
+    expect(g.skills[Skill.literacy], 0.0);
+    expect(g.cash, cashBefore);
+    expect(g.actionsLeft, 0);
+    g.depositAdd(1000);
+    expect(g.deposit, 0);
+    expect(g.log.last.text, contains('Лимит действий'));
+
+    // Новая получка возвращает 2 действия.
+    advanceMonth(g);
+    expect(g.month, 1);
+    expect(g.actionsLeft, 2);
+    expect(g.study(Skill.literacy, 0.5), isTrue);
+    expect(g.actionsLeft, 1);
+  });
+
+  test('налоги: НДФЛ-прогрессия от брутто-оклада, холодная прогрессия, налог на пассив', () {
+    final g = newGame(byIso('USA'), seed: 1);
+    expect(g.grossIncome, closeTo(5000, 0.01));
+    expect(g.monthlyIncome, closeTo(3900, 0.01));
+    expect(g.effectiveTaxRate, closeTo(0.22, 1e-6));
+
+    // Холодная прогрессия: рост оклада выше 1.25 × базы включает вторую ступень (+5 п.п.).
+    g.raiseSalary(7000 / 5000);
+    final expectedTax = 6250 * 0.22 + 750 * 0.27;
+    expect(g.grossIncome, closeTo(7000, 0.01));
+    expect(g.monthlyIncome, closeTo(7000 - expectedTax, 0.01));
+    expect(g.effectiveTaxRate, closeTo(expectedTax / 7000, 1e-6));
+    expect(g.effectiveTaxRate, greaterThan(0.22));
+
+    // Пассивный доход облагается по ставке страны.
+    final g2 = newGame(byIso('USA'), seed: 1);
+    g2.deposit = 12000;
+    expect(g2.passiveTaxRate, closeTo(0.22, 1e-9));
+    expect(g2.depositMonthlyInterest, closeTo(40, 0.001));
+    expect(g2.passiveTaxMonthly, closeTo(8.8, 0.001));
+    expect(g2.passiveIncome, closeTo(40 - 8.8, 0.001));
+
+    // В Северной Корее налог 0%.
+    final prk = newGame(byIso('PRK'), seed: 1);
+    expect(prk.effectiveTaxRate, 0.0);
+    expect(prk.grossIncome, closeTo(35, 0.001));
+    expect(prk.monthlyIncome, closeTo(35, 0.001));
+  });
+
+  test('вклад даёт пассивный доход и растёт при получке', () {
+    final g = newGame(byIso('CHE'), seed: 1);
+    g.cash = 20000;
+    g.depositAdd(10000);
+    expect(g.deposit, closeTo(10000, 0.01));
+    expect(g.depositMonthlyInterest, closeTo(5.0, 0.001));
+    expect(g.passiveIncome, greaterThan(0));
+    final before = g.deposit;
+    advanceMonth(g);
+    expect(g.deposit, closeTo(before + 5.0, 0.01));
+  });
+
+  test('жильё: PTI ≤ 40% для ипотеки, владение 1.2%/год, ипотека не входит в DTI кредита', () {
+    final g = newGame(byIso('USA'), seed: 2);
+    final price = g.homePrice;
+    expect(price, closeTo(336000, 1));
+    final down = price * 0.2;
+    expect(g.homePtiAfter, closeTo((price * 0.8) * 0.065 / 12 / 3900, 0.0005));
+    expect(g.homePtiAfter, lessThanOrEqualTo(g.maxPti));
+    g.cash = price + 1000;
+    final cashBefore = g.cash;
+    final expensesBefore = g.monthlyExpenses;
+    g.buyHome();
+    expect(g.ownsHome, isTrue);
+    expect(g.mortgageDebt, closeTo(price * 0.8, 1));
+    expect(g.homeValue, closeTo(price, 1));
+    expect(cashBefore - g.cash, closeTo(down, 0.01));
+    expect(g.monthlyExpenses, lessThan(expensesBefore));
+    expect(g.homeOwnershipCostMonthly, closeTo(price * 0.012 / 12, 0.01));
+    expect(g.monthlyExpenses, closeTo(g.baseExpenses + g.homeOwnershipCostMonthly, 0.01));
+
+    // Ипотека не блокирует кредит: DTI считается только по потреб. долгу и кредитам банка.
+    final offer = g.evaluateLoan(g.monthlyIncome * 2);
+    expect(offer.approved, isTrue);
+    expect(offer.dtiAfter, closeTo(7800 / 46800, 0.001));
+    expect(g.totalDebt, greaterThan(268000));
+    expect(g.takeLoan(g.monthlyIncome * 2), isTrue);
+    expect(g.bankLoan, closeTo(7800, 0.01));
+
+    // В России ипотека при старте не проходит PTI > 40%.
+    final rus = newGame(byIso('RUS'), seed: 2);
+    rus.cash = rus.homePrice * 2;
+    final rusCash = rus.cash;
+    expect(rus.homePtiAfter, greaterThan(rus.maxPti));
+    rus.buyHome();
+    expect(rus.ownsHome, isFalse);
+    expect(rus.mortgageDebt, 0);
+    expect(rus.cash, rusCash);
+    expect(rus.log.last.text, contains('PTI'));
+  });
+
+  test('бизнес: доходность 8% + 1.2 × Инициативность, OPEX 2%/год, риск спроса ±20%', () {
+    final g = newGame(byIso('USA'), seed: 2);
+    g.cash = 100000;
+    final price = g.businessPrice;
+    expect(price, closeTo(4 * 3150, 0.01));
+    g.buyBusiness();
+    expect(g.businessValue, closeTo(price, 0.01));
+    expect(g.businessYieldPct, closeTo(8.0, 1e-9));
+    expect(g.businessMonthlyIncome, closeTo(price * 0.08 / 12, 0.01));
+    expect(g.businessOpexMonthly, closeTo(price * 0.02 / 12, 0.01));
+    expect(g.monthlyExpenses, closeTo(3150 + price * 0.02 / 12, 0.01));
+    expect(g.passiveIncome, closeTo(price * 0.08 / 12 * (1 - 0.22), 0.01));
+
+    g.skills[Skill.initiative] = 5.0;
+    expect(g.businessYieldPct, closeTo(8 + 1.2 * 5, 1e-9));
+    expect(g.businessMonthlyIncome, closeTo(price * 0.14 / 12, 0.01));
+
+    advanceMonth(g);
+    expect(g.businessDemandFactor, inInclusiveRange(0.4, 1.6));
+    expect(g.businessMonthlyIncome, closeTo(price * 0.14 / 12 * g.businessDemandFactor, 0.01));
+
+    // Инвариант отсутствия безрискового рычага: max доходность бизнеса ≤ ставка кредита + риск-премия.
+    for (final c in kCountries) {
+      final gg = newGame(c, seed: 1);
+      if (!gg.businessAvailable) continue;
+      final maxYield = Balance.businessYieldBasePct + Balance.businessYieldPerInitiativePct * Balance.skillMax;
+      expect(maxYield, lessThanOrEqualTo(c.lendingRate + Balance.businessRiskPremiumPct), reason: c.iso);
+    }
+  });
+
+  test('кредит: одобрение, отказ при нагрузке, влияние связей и харизмы', () {
+    final usd = byIso('USA');
+    final g = newGame(usd, seed: 3);
+    final small = g.evaluateLoan(g.monthlyIncome * 2);
+    expect(small.approved, isTrue);
+    expect(small.rate, closeTo(12.0, 0.01));
+    expect(g.takeLoan(g.monthlyIncome * 2), isTrue);
+    expect(g.bankLoan, closeTo(7800, 0.01));
+    expect(g.actionsLeft, 1, reason: 'кредит тратит 1 действие');
+
+    final g2 = newGame(usd, seed: 3);
+    g2.consumerDebt = g2.monthlyIncome * 6;
+    final big = g2.evaluateLoan(g2.monthlyIncome * 6);
+    expect(big.approved, isFalse);
+    expect(big.reason, contains('отказал'));
+    expect(g2.takeLoan(g2.monthlyIncome * 6), isFalse);
+    expect(g2.bankLoan, 0);
+
+    // Чем выше нагрузка, тем дороже кредит (при одинаковых навыках).
+    final g3 = newGame(usd, seed: 3);
+    final lowLoad = g3.evaluateLoan(g3.monthlyIncome * 2); // DTI 16,7% → без премии
+    final midLoad = g3.evaluateLoan(g3.monthlyIncome * 4.0); // DTI 33,3% → +26,7%
+    expect(lowLoad.approved && midLoad.approved, isTrue);
+    expect(midLoad.rate, greaterThan(lowLoad.rate));
+    expect(midLoad.rate, closeTo(12 * (1 + (4 / 12 - 0.2) * 2), 0.05));
+
+    // Связи и харизма (десятичные 0…10) повышают лимит и снижают ставку.
+    final g4 = newGame(usd, seed: 3);
+    g4.consumerDebt = g4.monthlyIncome * 4.5;
+    final declined = g4.evaluateLoan(g4.monthlyIncome * 2); // DTI 54,2%
+    expect(declined.approved, isFalse);
+    g4.skills[Skill.network] = 9.0;
+    g4.skills[Skill.charisma] = 9.0;
+    final approved = g4.evaluateLoan(g4.monthlyIncome * 2);
+    expect(approved.approved, isTrue);
+    expect(approved.maxDti, greaterThan(declined.maxDti));
+    expect(approved.maxDti, closeTo(0.665, 0.001));
+    expect(approved.rate, closeTo(12 * (1 + (54.1667 / 100 - 0.2) * 2) * 0.55, 0.05));
+
+    final g5 = newGame(usd, seed: 3);
+    final rateLowSkill = g5.evaluateLoan(g5.monthlyIncome * 0.5).rate;
+    g5.skills[Skill.network] = 9.0;
+    g5.skills[Skill.charisma] = 9.0;
+    final rateHighSkill = g5.evaluateLoan(g5.monthlyIncome * 0.5).rate;
+    expect(rateLowSkill, closeTo(12.0, 0.01));
+    // −50% за навыки, но ставка не ниже 0.6 × базовой (граница 0.6×…2.5×).
+    expect(rateHighSkill, closeTo(12.0 * 0.6, 0.01));
+    expect(rateHighSkill, lessThan(rateLowSkill));
+  });
+
+  test('навыки: старт 0.0, цена 0.15–0.20 × расходов за +1.0, шаг +0.5/+1.0, потолок 10.0', () {
+    final g = newGame(byIso('USA'), seed: 1);
+    for (final s in Skill.values) {
+      expect(g.skills[s], 0.0, reason: s.name);
+    }
+    final expenses = g.monthlyExpenses;
+    expect(g.studyPricePerPoint(Skill.charisma), closeTo(0.15 * expenses, 0.001));
+    expect(g.studyCostFor(Skill.charisma, 0.5), closeTo(0.5 * 0.15 * expenses, 0.001));
+    expect(g.studyCostFor(Skill.charisma, 1.0), closeTo(0.15 * expenses, 0.001));
+
+    g.cash = 100000;
+    final c0 = g.cash;
+    expect(g.study(Skill.charisma, 0.5), isTrue);
+    expect(g.skills[Skill.charisma], closeTo(0.5, 1e-9));
+    expect(c0 - g.cash, closeTo(0.5 * 0.15 * expenses, 0.001));
+    expect(g.actionsLeft, 1);
+
+    // Цена растёт с уровнем: 0.15 + 0.005 × 0.5 = 0.1525 × расходов за +1.0.
+    expect(g.studyPricePerPoint(Skill.charisma), closeTo(0.1525 * expenses, 0.001));
+    final c1 = g.cash;
+    expect(g.study(Skill.charisma, 1.0), isTrue);
+    expect(g.skills[Skill.charisma], closeTo(1.5, 1e-9));
+    expect(c1 - g.cash, closeTo(0.1525 * expenses, 0.001));
+    expect(g.actionsLeft, 0);
+
+    // Потолок 10.0 и цена на максимуме 0.20 × расходов.
+    g.actionsLeft = 2;
+    g.skills[Skill.career] = 10.0;
+    expect(g.studyPricePerPoint(Skill.career), closeTo(0.20 * expenses, 0.001));
+    expect(g.study(Skill.career, 0.5), isFalse);
+    expect(g.skills[Skill.career], 10.0);
+
+    // Излишек сверх потолка не оплачивается.
+    g.actionsLeft = 2;
+    g.skills[Skill.literacy] = 9.8;
+    final partialCost = g.studyCostFor(Skill.literacy, 1.0);
+    expect(partialCost, closeTo(0.2 * (0.15 + 0.005 * 9.8) * expenses, 0.01));
+    final c2 = g.cash;
+    expect(g.study(Skill.literacy, 1.0), isTrue);
+    expect(g.skills[Skill.literacy], 10.0);
+    expect(c2 - g.cash, closeTo(partialCost, 0.01));
+  });
+
+  test('обучение карьере: +1.5% оклада сразу и окупаемость ≤ 18 мес в любой стране и для любого пола', () {
+    final g = newGame(byIso('USA'), seed: 1);
+    g.cash = 100000;
+    final cost = g.studyCostFor(Skill.career, 1.0);
+    final before = g.monthlyIncome;
+    expect(g.study(Skill.career, 1.0), isTrue);
+    expect(g.grossIncome, closeTo(5000 * 1.015, 0.01));
+    expect(g.monthlyIncome, closeTo(3900 * 1.015, 0.01));
+    expect((g.monthlyIncome - before) / before, closeTo(0.015, 1e-6));
+    expect(cost / (g.monthlyIncome - before), inInclusiveRange(5.0, 18.0));
+
+    for (final c in kCountries) {
+      for (final gender in Gender.values) {
+        final gg = newGame(c, gender: gender, seed: 1);
+        gg.cash = 1e9;
+        final price = gg.studyCostFor(Skill.career, 1.0);
+        final incBefore = gg.monthlyIncome;
+        expect(gg.study(Skill.career, 1.0), isTrue, reason: '${c.iso} ${gender.name}');
+        final raise = gg.monthlyIncome - incBefore;
+        expect(raise, greaterThan(0), reason: '${c.iso} ${gender.name}');
+        final payback = price / raise;
+        expect(payback, inInclusiveRange(5.0, 18.0), reason: '${c.iso} ${gender.name}: $payback мес');
+      }
+    }
+  });
+
+  test('пол и равенство в стране влияют на оклад, карьерный рост и переговоры', () {
+    final che = byIso('CHE');
+    final egy = byIso('EGY');
+    final maleChe = newGame(che, gender: Gender.male, seed: 1);
+    final femaleChe = newGame(che, gender: Gender.female, seed: 1);
+    final maleEgy = newGame(egy, gender: Gender.male, seed: 1);
+    final femaleEgy = newGame(egy, gender: Gender.female, seed: 1);
+
+    expect(maleChe.monthlyIncome, closeTo(che.netIncome, 0.01));
+    expect(femaleChe.monthlyIncome, lessThan(maleChe.monthlyIncome));
+    expect(femaleEgy.monthlyIncome, lessThan(femaleChe.monthlyIncome));
+    expect(femaleChe.genderIncomeFactor, greaterThan(femaleEgy.genderIncomeFactor));
+    expect(femaleChe.genderCareerFactor, greaterThan(femaleEgy.genderCareerFactor));
+
+    expect(maleEgy.negotiateThreshold, 6.0);
+    expect(femaleEgy.negotiateThreshold, greaterThan(6.0));
+    expect(femaleChe.negotiateThreshold, lessThan(femaleEgy.negotiateThreshold));
+
+    // Годовой пересмотр (раз в 12 получок): у женщины в Египте прирост меньше.
+    double runYearBump(GameState s) {
+      s.month = 12;
+      s.skills[Skill.career] = 10.0;
+      s.boardPos = 8;
+      final before = s.monthlyIncome;
+      s.rollBoardDice(forced: 3);
+      return s.monthlyIncome / before;
+    }
+
+    final growthMale = runYearBump(maleEgy);
+    final growthFemale = runYearBump(femaleEgy);
+    expect(growthMale, greaterThan(growthFemale));
+  });
+
+  test('благотворительность: 15% дохода, кулдаун 6 мес, +0.1 харизмы, 2 кубика на 3 хода', () {
+    final g = newGame(byIso('USA'), seed: 5);
+    final amount = g.monthlyIncome * Balance.charityShareIncome;
+    expect(amount, closeTo(585, 0.01));
+    expect(g.canDonate, isTrue);
+    g.donate();
+    expect(g.actionsLeft, 1);
+    expect(g.charityTurns, 3);
+    expect(g.charityCooldownLeft, 6);
+    expect(g.skills[Skill.charisma], closeTo(0.1, 1e-9));
+    expect(g.cash, closeTo(1500 - 585, 0.01));
+
+    // Повторно в том же месяце нельзя (кулдаун 6 мес), действие не тратится.
+    g.donate();
+    expect(g.cash, closeTo(1500 - 585, 0.01));
+    expect(g.skills[Skill.charisma], closeTo(0.1, 1e-9));
+    expect(g.actionsLeft, 1);
+    expect(g.logContains('раз в 6'), isTrue);
+
+    // Через 6 месяцев — снова можно.
+    g.lastCharityMonth = -6;
+    expect(g.charityCooldownLeft, 0);
+    expect(g.canDonate, isTrue);
+    g.actionsLeft = 2;
+    g.donate();
+    expect(g.charityTurns, 3);
+    expect(g.skills[Skill.charisma], closeTo(0.2, 1e-9));
+
+    final res = g.rollBoardDice();
+    expect(res, greaterThanOrEqualTo(2));
+    expect(g.lastDicePair, isNotNull, reason: 'должно выпасть два кубика');
+    expect(g.lastDice, g.lastDicePair![0] + g.lastDicePair![1]);
+    expect(g.charityTurns, 2);
+
+    // Инвариант: благотворительность не дешевле обучения по цене очка харизмы.
+    for (final c in kCountries) {
+      final gg = newGame(c, seed: 1);
+      final charityPointCost = gg.monthlyIncome * Balance.charityShareIncome / Balance.charityCharisma;
+      final studyPointCost = gg.studyPricePerPoint(Skill.charisma);
+      expect(charityPointCost, greaterThan(studyPointCost), reason: c.iso);
+    }
+  });
+
+  test('балл: веса в сумме 1.00, компоненты 0…1, шкала навыков 0…10, пол/штрафы', () {
+    expect(Balance.scoreWeights.length, 6);
+    expect(Balance.scoreWeights.reduce((a, b) => a + b), closeTo(1.0, 1e-9));
+    final keys = ['freedom', 'capital', 'cushion', 'skills', 'time', 'decisions'];
+
+    final g = newGame(byIso('USA'), seed: 1);
+    final comps = g.scoreComponents;
+    expect(comps.keys.toList(), keys);
+    for (final k in keys) {
+      expect(comps[k], inInclusiveRange(0.0, 1.0), reason: k);
+    }
+    var manual = 0.0;
+    for (var i = 0; i < keys.length; i++) {
+      manual += comps[keys[i]]! * Balance.scoreWeights[i];
+    }
+    expect(g.score, (manual * 100).round().clamp(0, 100));
+
+    for (final s in Skill.values) {
+      g.skills[s] = Balance.skillMax;
+    }
+    expect(g.scoreComponents['skills'], closeTo(1.0, 1e-9));
+
+    g.bankrupt = true;
+    g.freedom = false;
+    expect(g.score, lessThanOrEqualTo(Balance.bankruptCap));
+    g.bankrupt = false;
+    g.freedom = true;
+    expect(g.score, greaterThanOrEqualTo(Balance.freedomFloor));
+    expect(g.score, inInclusiveRange(0, 100));
+  });
+
+  test('инфляция асимметрична: доход 0.7×ia с лагом 2 мес, расходы 1.0×ia, аренда 0.8×ia', () {
+    final g = newGame(byIso('TUR'), seed: 1);
+    final ia = g.c.inflation;
+    final gross0 = g.grossIncome;
+    final base0 = g.baseExpenses;
+    final rent0 = g.rentMonthly;
+
+    advanceMonth(g); // месяц 1
+    expect(g.grossIncome, closeTo(gross0, 0.001), reason: 'лаг 2 месяца: доход ещё не индексирован');
+    expect(g.baseExpenses, closeTo(base0 * math.pow(1 + ia / 100, 1 / 12), 0.01));
+    expect(g.rentMonthly, closeTo(rent0 * math.pow(1 + ia * 0.8 / 100, 1 / 12), 0.01));
+
+    advanceMonth(g); // месяц 2
+    expect(g.grossIncome, closeTo(gross0, 0.001), reason: 'лаг 2 месяца: доход ещё не индексирован');
+    expect(g.baseExpenses, closeTo(base0 * math.pow(1 + ia / 100, 2 / 12), 0.01));
+
+    advanceMonth(g); // месяц 3 — доход индексируется на 0.7 × ia
+    final grossGrowth = math.pow(1 + ia * 0.7 / 100, 1 / 12);
+    expect(g.grossIncome, closeTo(gross0 * grossGrowth, 0.05));
+    expect(g.baseExpenses / base0, greaterThan(g.grossIncome / gross0));
+    expect(g.cpi, closeTo(math.pow(1 + ia / 100, 3 / 12), 0.001));
+    expect(g.realNetWorth, closeTo(g.netWorth / g.cpi, 0.01));
+  });
+
+  test('FX и золото: курс (ia − 2%), в Венесуэле золото защищает, в Швейцарии дешевеет', () {
+    final ven = newGame(byIso('VEN'), seed: 1);
+    ven.gold = 1000;
+    advanceMonth(ven);
+    final fxVen = math.pow((1 + 2.52) / 1.02, 1 / 12).toDouble();
+    expect(ven.fxIndex, closeTo(fxVen, 0.001));
+    expect(ven.gold, closeTo(1000 * fxVen, 0.5));
+    expect(ven.cpi, greaterThan(1.1), reason: 'гиперинфляция обесценивает местную валюту');
+    expect(ven.realNetWorth, closeTo(ven.netWorth / ven.cpi, 0.01));
+
+    final che = newGame(byIso('CHE'), seed: 1);
+    che.gold = 1000;
+    advanceMonth(che);
+    final fxChe = math.pow((1 + 0.002) / 1.02, 1 / 12).toDouble();
+    expect(che.fxIndex, closeTo(fxChe, 0.0005));
+    expect(che.gold, closeTo(1000 * fxChe, 0.5));
+    expect(che.fxIndex, lessThan(1.0));
+  });
+
+  test('ликвидность: спреды 5%/3%, комиссия вклада 1%, каскад spend без отрицательного кэша', () {
+    final g = newGame(byIso('USA'), seed: 1);
+    g.cash = 0;
+    g.stocks = 1000;
+    g.sellStocks(1000);
+    expect(g.stocks, closeTo(0, 1e-9));
+    expect(g.cash, closeTo(950, 0.01));
+    expect(g.actionsLeft, 1);
+
+    g.deposit = 1000;
+    g.depositWithdraw(1000);
+    expect(g.deposit, closeTo(0, 1e-9));
+    expect(g.cash, closeTo(950 + 990, 0.01));
+
+    g.actionsLeft = 2; // два действия уже потрачены выше — обновляем лимит для третьего теста
+    g.gold = 1000;
+    g.sellGold(1000);
+    expect(g.gold, closeTo(0, 1e-9));
+    expect(g.cash, closeTo(950 + 990 + 970, 0.01));
+
+    // Принудительная продажа акций со спредом 5% при нехватке наличных.
+    final g2 = newGame(byIso('USA'), seed: 1);
+    g2.cash = 0;
+    g2.stocks = 1000;
+    g2.spend(500);
+    expect(g2.cash, closeTo(0, 1e-9));
+    expect(g2.consumerDebt, closeTo(0, 1e-9));
+    expect(g2.stocks, closeTo(1000 - 500 / 0.95, 0.01));
+
+    // Остаток уходит в потреб. долг, наличные остаются 0 (никогда не < 0).
+    g2.spend(10000);
+    expect(g2.cash, closeTo(0, 1e-9));
+    expect(g2.consumerDebt, closeTo(10000 - (1000 - 500 / 0.95) * 0.95, 0.05));
+
+    // Принудительное снятие вклада с комиссией 1%.
+    final g3 = newGame(byIso('USA'), seed: 1);
+    g3.cash = 0;
+    g3.deposit = 1000;
+    g3.spend(500);
+    expect(g3.cash, closeTo(0, 1e-9));
+    expect(g3.deposit, closeTo(1000 - 500 / 0.99, 0.01));
+    expect(g3.consumerDebt, closeTo(0, 1e-9));
+  });
+
+  test('владение активами: вакансия 7% и ремонт 1% у аренды, OPEX 2% у бизнеса, владение 1.2% у жилья', () {
+    final g = newGame(byIso('USA'), seed: 1);
+    g.cash = 400000;
+    final expenses0 = g.monthlyExpenses;
+    g.buyRental();
+    expect(g.rentalValue, closeTo(336000, 1));
+    expect(g.rentalMonthlyIncome, closeTo(336000 * 0.045 / 12 * 0.93, 0.1));
+    expect(g.rentalOwnershipCostMonthly, closeTo(336000 * 0.01 / 12, 0.01));
+    expect(g.monthlyExpenses, closeTo(expenses0 + g.rentalOwnershipCostMonthly, 0.01));
+    expect(g.passiveIncome, closeTo(g.rentalMonthlyIncome * (1 - g.passiveTaxRate), 0.01));
+    expect(g.actionsLeft, 1);
+
+    g.buyBusiness();
+    expect(g.businessOpexMonthly, closeTo(g.businessValue * 0.02 / 12, 0.01));
+    expect(g.monthlyExpenses, closeTo(expenses0 + g.rentalOwnershipCostMonthly + g.businessOpexMonthly, 0.01));
+  });
+
+  test('стресс и выгорание: порог 70, доход −20% на 2 месяца, устойчивость смягчает', () {
+    final g = newGame(byIso('USA'), seed: 1);
+    g.stress = 69;
+    advanceMonth(g); // +2.5 → 71.5 > 70 → выгорание
+    expect(g.burnoutMonths, 2);
+    expect(g.stress, closeTo(Balance.stressBurnoutRecovery, 1e-9));
+    expect(g.grossIncome, closeTo(4000, 0.01));
+    expect(g.monthlyIncome, closeTo(3120, 0.01));
+
+    advanceMonth(g); // месяц 2: доход ещё урезан, счётчик 2 → 1
+    expect(g.burnoutMonths, 1);
+    expect(g.monthlyIncome, closeTo(3120, 0.01));
+
+    advanceMonth(g); // месяц 3: доход проиндексирован, затем восстановление 1 → 0
+    expect(g.burnoutMonths, 0);
+    final restoredGross = 5000 * math.pow(1 + 2.9 * 0.7 / 100, 1 / 12);
+    expect(g.grossIncome, closeTo(restoredGross, 0.5));
+    expect(g.monthlyIncome, closeTo(restoredGross * 0.78, 0.5));
+    expect(g.logContains('Восстановление после выгорания'), isTrue);
+
+    // Устойчивость смягчает прирост стресса: ×(1 − 0.04 × навык, не более 60%).
+    final g2 = newGame(byIso('USA'), seed: 1);
+    g2.stress = 20;
+    g2.addStress(10);
+    expect(g2.stress, closeTo(30, 1e-9));
+    g2.skills[Skill.resilience] = 5.0;
+    g2.addStress(10);
+    expect(g2.stress, closeTo(38, 1e-9));
+    g2.skills[Skill.resilience] = 10.0;
+    g2.addStress(10);
+    expect(g2.stress, closeTo(44, 1e-9));
+    g2.addStress(-5);
+    expect(g2.stress, closeTo(39, 1e-9));
+
+    // Месячный дрейф: 2.5 − 0.2 × Устойчивость.
+    final g3 = newGame(byIso('USA'), seed: 1);
+    g3.skills[Skill.resilience] = 10.0;
+    advanceMonth(g3);
+    expect(g3.stress, closeTo(20 + 0.5, 0.01));
+  });
+
+  test('банкротство: долг > 12× дохода или просрочка 2 месяца подряд', () {
+    final prk = newGame(byIso('PRK'), seed: 3);
+    prk.consumerDebt = prk.maxConsumerDebt * 2;
+    expect(prk.study(Skill.literacy, 0.5), isTrue);
+    expect(prk.bankrupt, isTrue);
+    expect(prk.finished, isTrue);
+    expect(prk.finishReason, 'bankrupt');
+
+    // Просрочка: обязательные расходы вдвое больше дохода, активов нет.
+    final g = newGame(byIso('USA'), seed: 3);
+    g.cash = 0;
+    g.baseExpenses = g.monthlyIncome * 2;
+    g.rentMonthly = 0;
+    advanceMonth(g);
+    expect(g.overdueMonths, 1);
+    expect(g.bankrupt, isFalse);
+    expect(g.finished, isFalse);
+    advanceMonth(g);
+    expect(g.overdueMonths, 2);
+    expect(g.bankrupt, isTrue);
+    expect(g.finished, isTrue);
+    expect(g.finishReason, 'bankrupt_overdue');
+  });
+
+  test('пассивный доход больше расходов = финансовая свобода', () {
+    final g = newGame(byIso('RUS'), seed: 4);
+    g.boardPos = 8;
+    g.rollBoardDice(forced: 3);
+    if (g.boardCard != null) g.resolveBoardCard(1);
+    g.deposit = 2000000;
+    expect(g.study(Skill.literacy, 0.5), isTrue);
+    expect(g.freedom, isTrue);
+    expect(g.finished, isTrue);
+  });
+
+  test('переговоры о повышении: кулдаун 12 мес, порог, +8% / +12%, гендерный порог', () {
+    final g = newGame(byIso('USA'), seed: 1);
+    g.skills[Skill.career] = 4.5;
+    g.skills[Skill.charisma] = 4.5;
+    expect(buildEventDeck(g).any((e) => e.id == 'g_raise'), isTrue);
+    g.lastRaiseMonth = 0;
+    expect(buildEventDeck(g).any((e) => e.id == 'g_raise'), isFalse, reason: 'кулдаун 12 мес');
+    g.month = 12;
+    expect(buildEventDeck(g).any((e) => e.id == 'g_raise'), isTrue);
+
+    // Успешные переговоры: (6.5 + 6.5)/2 = 6.5 ≥ 6.0 → +12%.
+    final g2 = newGame(byIso('USA'), seed: 1);
+    g2.month = 12;
+    g2.cash = 10000;
+    g2.skills[Skill.career] = 6.5;
+    g2.skills[Skill.charisma] = 6.5;
+    final before = g2.monthlyIncome;
+    final ev = buildEventDeck(g2).firstWhere((e) => e.id == 'g_raise');
+    ev.choices[1].apply(g2);
+    expect(g2.lastRaiseMonth, 12);
+    expect(g2.monthlyIncome, closeTo(before * 1.12, 0.01));
+    expect(g2.actionsLeft, 2, reason: 'выбор в событии не тратит действия');
+
+    // Провал: 4.5 < 6.0 → −0.2 карьеры, −0.1 харизмы, штраф.
+    final g3 = newGame(byIso('USA'), seed: 1);
+    g3.month = 3;
+    g3.skills[Skill.career] = 4.5;
+    g3.skills[Skill.charisma] = 4.5;
+    final before3 = g3.monthlyIncome;
+    buildEventDeck(g3).firstWhere((e) => e.id == 'g_raise').choices[1].apply(g3);
+    expect(g3.monthlyIncome, closeTo(before3, 0.001));
+    expect(g3.skills[Skill.career], closeTo(4.3, 1e-9));
+    expect(g3.skills[Skill.charisma], closeTo(4.4, 1e-9));
+    expect(g3.badDecisions, 1);
+    expect(g3.lastRaiseMonth, 3);
+
+    // Для женщины в Египте порог выше: (6.0 + 6.0)/2 = 6.0 не проходит, а у мужчины — проходит.
+    final male = newGame(byIso('EGY'), gender: Gender.male, seed: 1);
+    male.month = 12;
+    male.skills[Skill.career] = 6.0;
+    male.skills[Skill.charisma] = 6.0;
+    final maleBefore = male.monthlyIncome;
+    buildEventDeck(male).firstWhere((e) => e.id == 'g_raise').choices[1].apply(male);
+    expect(male.monthlyIncome, greaterThan(maleBefore));
+
+    final female = newGame(byIso('EGY'), gender: Gender.female, seed: 1);
+    female.month = 12;
+    female.skills[Skill.career] = 6.0;
+    female.skills[Skill.charisma] = 6.0;
+    final femaleBefore = female.monthlyIncome;
+    buildEventDeck(female).firstWhere((e) => e.id == 'g_raise').choices[1].apply(female);
+    expect(female.monthlyIncome, closeTo(femaleBefore, 0.001));
+    expect(female.skills[Skill.career], closeTo(5.8, 1e-9));
+  });
+
+  test('все страны имеют корректные параметры, навыков 7, β = расходы/доход в (0, 1]', () {
+    expect(kCountries.length, 12);
+    expect(Skill.values.length, 7);
+    expect(Skill.values.contains(Skill.charisma), isTrue);
+    for (final c in kCountries) {
+      final g = newGame(c, seed: 9);
+      expect(c.netIncome, greaterThan(0), reason: c.iso);
+      expect(c.essentialExpenses, greaterThan(0), reason: c.iso);
+      expect(c.difficulty, inInclusiveRange(1, 10), reason: c.iso);
+      expect(c.specials, isNotEmpty, reason: c.iso);
+      expect(c.genderEquality, inInclusiveRange(0, 100), reason: c.iso);
+      expect(c.taxRate, inInclusiveRange(0, 60), reason: c.iso);
+      final beta = c.essentialExpenses / c.netIncome;
+      expect(beta, greaterThan(0), reason: c.iso);
+      expect(beta, lessThanOrEqualTo(1.0), reason: c.iso);
+      for (final s in Skill.values) {
+        expect(g.skills[s], 0.0, reason: '${c.iso} ${s.name}');
+      }
+      expect(g.actionsLeft, Balance.actionsPerMonth);
+      expect(g.stress, Balance.stressStart);
+      expect(g.monthlyIncome, closeTo(c.netIncome, 0.01), reason: c.iso);
+      expect(g.monthlyExpenses, closeTo(c.essentialExpenses, 0.01), reason: c.iso);
+    }
+  });
+
+  test('инварианты: balance.json — единый источник, реестр зависимостей на месте и валиден', () {
+    final bal = jsonDecode(File('../data/balance.json').readAsStringSync()) as Map<String, dynamic>;
+    final time = bal['time'] as Map<String, dynamic>;
+    final skills = bal['skills'] as Map<String, dynamic>;
+    final credit = bal['credit'] as Map<String, dynamic>;
+    final assets = bal['assets'] as Map<String, dynamic>;
+    final score = bal['score'] as Map<String, dynamic>;
+    final weights = score['weights'] as Map<String, dynamic>;
+
+    expect(time['actionsPerMonth'], Balance.actionsPerMonth);
+    expect(time['monthsTarget'], Balance.monthsTarget);
+    expect((skills['studyPriceBase'] as num).toDouble(), Balance.studyPriceBase);
+    expect((skills['studyPriceMax'] as num).toDouble(), Balance.studyPriceMax);
+    expect((skills['businessYieldBasePct'] as num).toDouble(), Balance.businessYieldBasePct);
+    expect((skills['businessYieldPerInitiativePct'] as num).toDouble(), Balance.businessYieldPerInitiativePct);
+    expect((credit['maxPti'] as num).toDouble(), Balance.maxPti);
+    expect((credit['bankruptcyOverdueMonths'] as num).toInt(), Balance.bankruptcyOverdueMonths);
+    expect((assets['charityShareIncome'] as num).toDouble(), Balance.charityShareIncome);
+    expect((assets['businessRiskPremiumPct'] as num).toDouble(), Balance.businessRiskPremiumPct);
+    final wSum = weights.values.fold<double>(0, (a, b) => a + (b as num).toDouble());
+    expect(wSum, closeTo(Balance.scoreWeights.reduce((a, b) => a + b), 1e-9));
+    expect(wSum, closeTo(1.0, 1e-9));
+
+    final csv = File('../data/dependencies.csv').readAsStringSync().trim().split('\n');
+    expect(csv.first.trim(), 'id,from,to,formula,lag,condition');
+    final rows = csv.skip(1).where((l) => l.trim().isNotEmpty).toList();
+    expect(rows.length, greaterThanOrEqualTo(20));
+    final ids = <String>{};
+    for (final line in rows) {
+      final parts = line.split(',');
+      expect(parts.length, greaterThanOrEqualTo(6), reason: line);
+      ids.add(parts[0].trim());
+      expect(parts[1].trim(), isNotEmpty, reason: line);
+      expect(parts[2].trim(), isNotEmpty, reason: line);
+      expect(parts[3].trim(), isNotEmpty, reason: line);
+    }
+    for (var i = 1; i <= 10; i++) {
+      expect(ids, contains('D${i.toString().padLeft(2, '0')}'));
+    }
+  });
+}
+
+extension on GameState {
+  bool logContains(String needle) => log.any((e) => e.text.contains(needle));
+}

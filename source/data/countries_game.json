@@ -1,0 +1,616 @@
+{
+  "meta": {
+    "project": "ФинБег (рабочее название)",
+    "version": "0.1 (аналитика и концепт)",
+    "generatedAt": "2026-12-25",
+    "note": "Факты — Всемирный банк (data/wb_latest.json, 2024–2025) и оценки; game-параметры — наша калибровка для игрового баланса, не официальная статистика.",
+    "genderNote": "genderEqualityPct — оценка закрытия гендерного разрыва (WEF Global Gender Gap Index 2024/2025 или экспертная оценка), %"
+  },
+  "tiers": [
+    {
+      "id": 1,
+      "name": "Лёгкий",
+      "subtitle": "Высокий доход, сильные институты",
+      "countries": [
+        "CHE",
+        "USA",
+        "JPN"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Средний",
+      "subtitle": "Догоняющие экономики: возможности и волатильность",
+      "countries": [
+        "CHN",
+        "RUS",
+        "TUR"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Сложный",
+      "subtitle": "Низкий доход, слабая соцзащита, высокие риски",
+      "countries": [
+        "IND",
+        "EGY",
+        "NGA"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Экстрим",
+      "subtitle": "Изоляция, гиперинфляция, тотальный контроль",
+      "countries": [
+        "TKM",
+        "VEN",
+        "PRK"
+      ]
+    }
+  ],
+  "countries": {
+    "USA": {
+      "name": "США",
+      "tier": 1,
+      "difficulty": 2.7,
+      "currency": "USD",
+      "currencySymbol": "$",
+      "priceLevel": 1,
+      "start": {
+        "netIncomeUsd": 3900,
+        "essentialExpensesUsd": 3150,
+        "startingCashUsd": 1500,
+        "startingDebtUsd": 0,
+        "savingsRatePct": 19
+      },
+      "macro": {
+        "inflationPct": 2.9,
+        "depositRatePct": 4,
+        "lendingRatePct": 12,
+        "mortgageRatePct": 6.5,
+        "stockReturnPct": 9.5,
+        "stockVolatilityPct": 16,
+        "realEstateYieldPct": 4.5,
+        "fxRiskPct": 2,
+        "taxRatePct": 22
+      },
+      "access": {
+        "finance": 97,
+        "stockMarket": true,
+        "realEstate": true,
+        "blackMarket": false,
+        "capitalControls": false
+      },
+      "specials": [
+        {
+          "id": "med_student_debt",
+          "name": "Медицина и студенческий долг",
+          "text": "Лечение и образование дорогие: возможны счета на тысячи долларов. Хорошая кредитная история открывает дешёвый кредит, плохая — повышает ставки."
+        },
+        {
+          "id": "401k",
+          "name": "401(k) и налоговые льготы",
+          "text": "Часть дохода можно откладывать на пенсию с налоговой льготой — деньги работают вдолгую."
+        }
+      ],
+      "genderEqualityPct": 75
+    },
+    "JPN": {
+      "name": "Япония",
+      "tier": 1,
+      "difficulty": 2.8,
+      "currency": "JPY",
+      "currencySymbol": "¥",
+      "priceLevel": 0.69,
+      "start": {
+        "netIncomeUsd": 2300,
+        "essentialExpensesUsd": 1850,
+        "startingCashUsd": 2000,
+        "startingDebtUsd": 0,
+        "savingsRatePct": 20
+      },
+      "macro": {
+        "inflationPct": 3.2,
+        "depositRatePct": 0.4,
+        "lendingRatePct": 3,
+        "mortgageRatePct": 1.8,
+        "stockReturnPct": 7.5,
+        "stockVolatilityPct": 18,
+        "realEstateYieldPct": 4,
+        "fxRiskPct": 15,
+        "taxRatePct": 20
+      },
+      "access": {
+        "finance": 98.5,
+        "stockMarket": true,
+        "realEstate": true,
+        "blackMarket": false,
+        "capitalControls": false
+      },
+      "specials": [
+        {
+          "id": "lifetime_employment",
+          "name": "Пожизненный найм",
+          "text": "Доход стабильно растёт со стажем, но смена работы рискованна. Низкие ставки: деньги на вкладе почти не растут."
+        },
+        {
+          "id": "karoshi",
+          "name": "Переработки",
+          "text": "Долгие часы на работе отнимают силы и здоровье — следи за балансом."
+        }
+      ],
+      "genderEqualityPct": 66
+    },
+    "CHE": {
+      "name": "Швейцария",
+      "tier": 1,
+      "difficulty": 1.9,
+      "currency": "CHF",
+      "currencySymbol": "₣",
+      "priceLevel": 1.28,
+      "start": {
+        "netIncomeUsd": 6200,
+        "essentialExpensesUsd": 4400,
+        "startingCashUsd": 4000,
+        "startingDebtUsd": 0,
+        "savingsRatePct": 29
+      },
+      "macro": {
+        "inflationPct": 0.2,
+        "depositRatePct": 0.6,
+        "lendingRatePct": 5.5,
+        "mortgageRatePct": 2,
+        "stockReturnPct": 8,
+        "stockVolatilityPct": 15,
+        "realEstateYieldPct": 3,
+        "fxRiskPct": 5,
+        "taxRatePct": 14
+      },
+      "access": {
+        "finance": 98.4,
+        "stockMarket": true,
+        "realEstate": true,
+        "blackMarket": false,
+        "capitalControls": false
+      },
+      "specials": [
+        {
+          "id": "mandatory_insurance",
+          "name": "Обязательная медстраховка",
+          "text": "Фиксированный платёж за страховку каждый месяц — жизнь дорогая, но риски минимальны."
+        },
+        {
+          "id": "strong_franc",
+          "name": "Сильный франк",
+          "text": "Низкая инфляция и крепкая валюта: сбережения не тают, но и высоких процентов нет."
+        }
+      ],
+      "genderEqualityPct": 79
+    },
+    "CHN": {
+      "name": "Китай",
+      "tier": 2,
+      "difficulty": 3.7,
+      "currency": "CNY",
+      "currencySymbol": "¥",
+      "priceLevel": 0.48,
+      "start": {
+        "netIncomeUsd": 950,
+        "essentialExpensesUsd": 650,
+        "startingCashUsd": 1200,
+        "startingDebtUsd": 0,
+        "savingsRatePct": 32
+      },
+      "macro": {
+        "inflationPct": 0.1,
+        "depositRatePct": 1.5,
+        "lendingRatePct": 4.5,
+        "mortgageRatePct": 3.3,
+        "stockReturnPct": 5,
+        "stockVolatilityPct": 25,
+        "realEstateYieldPct": 2,
+        "fxRiskPct": 8,
+        "taxRatePct": 10
+      },
+      "access": {
+        "finance": 89.4,
+        "stockMarket": true,
+        "realEstate": true,
+        "blackMarket": false,
+        "capitalControls": true
+      },
+      "specials": [
+        {
+          "id": "hukou",
+          "name": "Прописка (хукоу)",
+          "text": "Доступ к школам, медицине и льготам зависит от прописки: мигранту из деревни сложнее закрепиться в городе."
+        },
+        {
+          "id": "property_bubble",
+          "name": "Пузырь недвижимости",
+          "text": "Жильё долго росло, а теперь рынок остывает и может падать — актив не гарантирует богатство."
+        },
+        {
+          "id": "capital_controls",
+          "name": "Контроль капитала",
+          "text": "Вывоз денег за границу ограничен: иностранные активы доступны с трудом."
+        }
+      ],
+      "genderEqualityPct": 68
+    },
+    "RUS": {
+      "name": "Россия",
+      "tier": 2,
+      "difficulty": 4.4,
+      "currency": "RUB",
+      "currencySymbol": "₽",
+      "priceLevel": 0.37,
+      "start": {
+        "netIncomeUsd": 1000,
+        "essentialExpensesUsd": 800,
+        "startingCashUsd": 800,
+        "startingDebtUsd": 0,
+        "savingsRatePct": 20
+      },
+      "macro": {
+        "inflationPct": 8.7,
+        "depositRatePct": 15,
+        "lendingRatePct": 25,
+        "mortgageRatePct": 20,
+        "stockReturnPct": 12,
+        "stockVolatilityPct": 30,
+        "realEstateYieldPct": 5.5,
+        "fxRiskPct": 30,
+        "taxRatePct": 15
+      },
+      "access": {
+        "finance": 79.3,
+        "stockMarket": true,
+        "realEstate": true,
+        "blackMarket": false,
+        "capitalControls": true
+      },
+      "specials": [
+        {
+          "id": "high_rate",
+          "name": "Высокая ставка",
+          "text": "Вклады дают высокий процент: деньги на депозите реально растут, но инфляция тоже высокая."
+        },
+        {
+          "id": "fx_swings",
+          "name": "Валютные качели",
+          "text": "Рубль периодически девальвируется, а иностранные активы ограничены — думай о защите сбережений."
+        },
+        {
+          "id": "family_mortgage",
+          "name": "Льготная ипотека",
+          "text": "Семьям с детьми доступны ипотечные программы с низкой ставкой."
+        }
+      ],
+      "genderEqualityPct": 72
+    },
+    "TUR": {
+      "name": "Турция",
+      "tier": 2,
+      "difficulty": 4.7,
+      "currency": "TRY",
+      "currencySymbol": "₺",
+      "priceLevel": 0.45,
+      "start": {
+        "netIncomeUsd": 900,
+        "essentialExpensesUsd": 850,
+        "startingCashUsd": 500,
+        "startingDebtUsd": 0,
+        "savingsRatePct": 6
+      },
+      "macro": {
+        "inflationPct": 34.9,
+        "depositRatePct": 45,
+        "lendingRatePct": 45,
+        "mortgageRatePct": 40,
+        "stockReturnPct": 25,
+        "stockVolatilityPct": 35,
+        "realEstateYieldPct": 4,
+        "fxRiskPct": 55,
+        "taxRatePct": 20
+      },
+      "access": {
+        "finance": 81.6,
+        "stockMarket": true,
+        "realEstate": true,
+        "blackMarket": false,
+        "capitalControls": false
+      },
+      "specials": [
+        {
+          "id": "inflation_race",
+          "name": "Инфляционная гонка",
+          "text": "Цены пересчитываются постоянно: наличные и вклады под 45% при инфляции 35%+ требуют считать реальную доходность."
+        },
+        {
+          "id": "dollarization",
+          "name": "Долларизация",
+          "text": "Население держит сбережения в долларах, евро и золоте — валюта защищает от падения лиры."
+        }
+      ],
+      "genderEqualityPct": 64
+    },
+    "IND": {
+      "name": "Индия",
+      "tier": 3,
+      "difficulty": 4.8,
+      "currency": "INR",
+      "currencySymbol": "₹",
+      "priceLevel": 0.23,
+      "start": {
+        "netIncomeUsd": 420,
+        "essentialExpensesUsd": 330,
+        "startingCashUsd": 300,
+        "startingDebtUsd": 0,
+        "savingsRatePct": 21
+      },
+      "macro": {
+        "inflationPct": 2.4,
+        "depositRatePct": 6.5,
+        "lendingRatePct": 11,
+        "mortgageRatePct": 8.5,
+        "stockReturnPct": 11,
+        "stockVolatilityPct": 22,
+        "realEstateYieldPct": 3.2,
+        "fxRiskPct": 18,
+        "taxRatePct": 10
+      },
+      "access": {
+        "finance": 89,
+        "stockMarket": true,
+        "realEstate": true,
+        "blackMarket": false,
+        "capitalControls": false
+      },
+      "specials": [
+        {
+          "id": "family_network",
+          "name": "Семья и IT",
+          "text": "Семья может помочь деньгами, но и ждёт поддержки. Образование и IT — сильный социальный лифт."
+        },
+        {
+          "id": "upi_scams",
+          "name": "UPI и мошенники",
+          "text": "Цифровые платежи бесплатны и повсюду, но телефонные мошенники — постоянный риск."
+        }
+      ],
+      "genderEqualityPct": 64
+    },
+    "EGY": {
+      "name": "Египет",
+      "tier": 3,
+      "difficulty": 5.6,
+      "currency": "EGP",
+      "currencySymbol": "E£",
+      "priceLevel": 0.16,
+      "start": {
+        "netIncomeUsd": 300,
+        "essentialExpensesUsd": 270,
+        "startingCashUsd": 200,
+        "startingDebtUsd": 0,
+        "savingsRatePct": 10
+      },
+      "macro": {
+        "inflationPct": 14.1,
+        "depositRatePct": 22,
+        "lendingRatePct": 25,
+        "mortgageRatePct": 25,
+        "stockReturnPct": 18,
+        "stockVolatilityPct": 30,
+        "realEstateYieldPct": 5,
+        "fxRiskPct": 45,
+        "taxRatePct": 15
+      },
+      "access": {
+        "finance": 43.1,
+        "stockMarket": true,
+        "realEstate": true,
+        "blackMarket": false,
+        "capitalControls": false
+      },
+      "specials": [
+        {
+          "id": "subsidies_reforms",
+          "name": "Субсидии и реформы",
+          "text": "Хлеб и топливо субсидируются, но реформы периодически поднимают цены; девальвация фунта снижает реальные доходы."
+        },
+        {
+          "id": "gold_dollar",
+          "name": "Золото и доллар",
+          "text": "Спасать сбережения помогают золото и валюта — но банковский доступ есть не у всех."
+        }
+      ],
+      "genderEqualityPct": 62
+    },
+    "NGA": {
+      "name": "Нигерия",
+      "tier": 3,
+      "difficulty": 6.9,
+      "currency": "NGN",
+      "currencySymbol": "₦",
+      "priceLevel": 0.21,
+      "start": {
+        "netIncomeUsd": 150,
+        "essentialExpensesUsd": 130,
+        "startingCashUsd": 100,
+        "startingDebtUsd": 0,
+        "savingsRatePct": 13
+      },
+      "macro": {
+        "inflationPct": 23,
+        "depositRatePct": 16,
+        "lendingRatePct": 30,
+        "mortgageRatePct": 22,
+        "stockReturnPct": 20,
+        "stockVolatilityPct": 35,
+        "realEstateYieldPct": 6,
+        "fxRiskPct": 60,
+        "taxRatePct": 10
+      },
+      "access": {
+        "finance": 63.3,
+        "stockMarket": true,
+        "realEstate": true,
+        "blackMarket": true,
+        "capitalControls": false
+      },
+      "specials": [
+        {
+          "id": "generator",
+          "name": "Генератор",
+          "text": "Электричество нестабильно: регулярные расходы на топливо и генератор."
+        },
+        {
+          "id": "naira_devaluation",
+          "name": "Девальвация найры",
+          "text": "Найра резко дешевеет: сбережения в ней тают, крипто (P2P) и валюта — обход."
+        }
+      ],
+      "genderEqualityPct": 60
+    },
+    "TKM": {
+      "name": "Туркменистан",
+      "tier": 4,
+      "difficulty": 7.4,
+      "currency": "TMT",
+      "currencySymbol": "m",
+      "priceLevel": 0.45,
+      "start": {
+        "netIncomeUsd": 230,
+        "essentialExpensesUsd": 205,
+        "startingCashUsd": 400,
+        "startingDebtUsd": 0,
+        "savingsRatePct": 11
+      },
+      "macro": {
+        "inflationPct": 15,
+        "depositRatePct": 5,
+        "lendingRatePct": 15,
+        "mortgageRatePct": 10,
+        "stockReturnPct": 0,
+        "stockVolatilityPct": 0,
+        "realEstateYieldPct": 4,
+        "fxRiskPct": 60,
+        "taxRatePct": 10
+      },
+      "access": {
+        "finance": 40.6,
+        "stockMarket": false,
+        "realEstate": true,
+        "blackMarket": true,
+        "capitalControls": true
+      },
+      "specials": [
+        {
+          "id": "dual_rate",
+          "name": "Двойной курс",
+          "text": "Официальный курс маната и чёрный рынок сильно расходятся: обменять деньги по официальному курсу почти нельзя."
+        },
+        {
+          "id": "closed_economy",
+          "name": "Закрытая экономика",
+          "text": "Газовые субсидии и бесплатные коммунальные услуги сочетаются с дефицитом товаров, цензурой и отсутствием доступа к рынкам."
+        }
+      ],
+      "genderEqualityPct": 63
+    },
+    "VEN": {
+      "name": "Венесуэла",
+      "tier": 4,
+      "difficulty": 7.9,
+      "currency": "VES",
+      "currencySymbol": "Bs",
+      "priceLevel": 0.4,
+      "start": {
+        "netIncomeUsd": 160,
+        "essentialExpensesUsd": 148,
+        "startingCashUsd": 60,
+        "startingDebtUsd": 0,
+        "savingsRatePct": 7
+      },
+      "macro": {
+        "inflationPct": 252,
+        "depositRatePct": 15,
+        "lendingRatePct": 25,
+        "mortgageRatePct": 20,
+        "stockReturnPct": 0,
+        "stockVolatilityPct": 0,
+        "realEstateYieldPct": 5,
+        "fxRiskPct": 70,
+        "taxRatePct": 10
+      },
+      "access": {
+        "finance": 87.3,
+        "stockMarket": false,
+        "realEstate": true,
+        "blackMarket": true,
+        "capitalControls": true
+      },
+      "specials": [
+        {
+          "id": "hyperinflation",
+          "name": "Гиперинфляция",
+          "text": "Боливары тают за недели: сбережения в местной валюте исчезают. Спасают доллары, крипта, золото."
+        },
+        {
+          "id": "remittances",
+          "name": "Ремитансы и миграция",
+          "text": "Деньги из-за рубежа от родных и стратегия «уехать» — реальные финансовые инструменты выживания."
+        }
+      ],
+      "genderEqualityPct": 70
+    },
+    "PRK": {
+      "name": "Северная Корея",
+      "tier": 4,
+      "difficulty": 10,
+      "currency": "KPW",
+      "currencySymbol": "₩",
+      "priceLevel": 0.15,
+      "start": {
+        "netIncomeUsd": 35,
+        "essentialExpensesUsd": 32,
+        "startingCashUsd": 10,
+        "startingDebtUsd": 0,
+        "savingsRatePct": 9,
+        "note": "оценка: официальный доход символический, реальная жизнь — серый рынок и помощь семьи"
+      },
+      "macro": {
+        "inflationPct": 25,
+        "depositRatePct": 0,
+        "lendingRatePct": 0,
+        "mortgageRatePct": 0,
+        "stockReturnPct": 0,
+        "stockVolatilityPct": 0,
+        "realEstateYieldPct": 0,
+        "fxRiskPct": 30,
+        "taxRatePct": 0
+      },
+      "access": {
+        "finance": 5,
+        "stockMarket": false,
+        "realEstate": false,
+        "blackMarket": true,
+        "capitalControls": true
+      },
+      "specials": [
+        {
+          "id": "system",
+          "name": "Система",
+          "text": "Доход фиксирован и низок, почти все активы запрещены; рычаги — чёрный рынок и связи. Риск конфискации и наказания."
+        },
+        {
+          "id": "survival_goal",
+          "name": "Цель — выжить",
+          "text": "Здесь нет западной финансовой свободы: победа — накопить подушку в валюте, накормить и обеспечить семью, не потеряв всё."
+        }
+      ],
+      "genderEqualityPct": 64
+    }
+  }
+}
