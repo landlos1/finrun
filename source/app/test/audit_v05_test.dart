@@ -88,23 +88,43 @@ void main() {
     expect(gi.lastWindfallIncome, 0, reason: 'страховка не считается разовым доходом');
   });
 
-  test('новые карточки: оффер, простой у арендодателя, пирамида, пересмотр полиса', () {
-    // Оффер: Связи < 4.5 → +10%, Связи ≥ 4.5 → +14%; Карьера +0.1, стресс +4.
+  test('карточки v0.5: оффер, простой у арендодателя, пирамида, пересмотр полиса (проверки навыков v0.7)', () {
+    // Оффер: безопасный вариант +10%; торг о +14% — проверка Связей против порога 4.5
+    // (шанс 35% + 10 п.п. × (уровень − 4.5)): успех +14%, неудача +10% и стресс +2 сверху.
     final gLow = newGame(byIso('USA'), seed: 1);
     final incLow = gLow.monthlyIncome;
     final offerLow = eventById(gLow, 'g_job_offer');
     expect(offerLow.text, contains('+10%'));
+    expect(offerLow.choices.length, 3);
     offerLow.choices.first.apply(gLow);
     expect(gLow.grossIncome, closeTo(incLow / 0.78 * 1.10, 1.0));
     expect(gLow.skills[Skill.career], closeTo(0.1, 1e-9));
     expect(gLow.stress, closeTo(Balance.stressStart + 4, 0.01));
 
-    final gHigh = newGame(byIso('USA'), seed: 1)..skills[Skill.network] = 4.5;
-    final offerHigh = eventById(gHigh, 'g_job_offer');
-    expect(offerHigh.text, contains('+14%'));
-    final grossBefore = gHigh.grossIncome;
-    offerHigh.choices.first.apply(gHigh);
-    expect(gHigh.grossIncome, closeTo(grossBefore * 1.14, 0.01));
+    // Торг: и успех, и неудача достижимы на разных seed; шанс на пороге 4.5 — 35%.
+    final probe = newGame(byIso('USA'), seed: 1)..skills[Skill.network] = 4.5;
+    expect(probe.skillChance(Skill.network, 4.5), closeTo(0.35, 1e-9));
+    GameState? haggleWin, haggleLose;
+    for (var seed = 1; seed <= 80 && (haggleWin == null || haggleLose == null); seed++) {
+      final x = newGame(byIso('USA'), seed: seed)..skills[Skill.network] = 4.5;
+      final gross0 = x.grossIncome;
+      final stress0 = x.stress;
+      final ev = eventById(x, 'g_job_offer');
+      expect(ev.choices[1].label, contains('+14%'));
+      ev.choices[1].apply(x);
+      if ((x.grossIncome - gross0 * 1.14).abs() < 0.01) {
+        expect(x.stress, closeTo(stress0 + 4, 0.01));
+        expect(x.log.any((e) => e.text.contains('Проверка «Связи»') && e.text.contains('успех')), isTrue);
+        haggleWin ??= x;
+      } else {
+        expect(x.grossIncome, closeTo(gross0 * 1.10, 0.01), reason: 'при неудаче остаётся +10%');
+        expect(x.stress, closeTo(stress0 + 6, 0.01), reason: '+4 за переход и +2 за неудачный торг');
+        expect(x.log.any((e) => e.text.contains('Проверка «Связи»') && e.text.contains('неудача')), isTrue);
+        haggleLose ??= x;
+      }
+    }
+    expect(haggleWin, isNotNull, reason: 'успешный торг достижим');
+    expect(haggleLose, isNotNull, reason: 'неудачный торг достижим');
 
     // Простой у арендодателя: стоимость 0.5 месячной ренты, оплата наличными, вклад не трогается.
     final gl = newGame(byIso('USA'), seed: 1)..rentalValue = 200000;
@@ -116,43 +136,89 @@ void main() {
     vac.choices.firstWhere((ch) => ch.label.contains('наличными')).apply(gl);
     expect(gl.cash, closeTo(cashL - cost, 0.01));
 
-    // Пирамида: без грамотности деньги теряются; с Финграмотностью ≥ 6.0 — распознаём до вложения.
+    // Пирамида: проверка Финграмотности против порога 6.0; без навыка шанс 15% (нижний предел).
+    // При неудаче теряется сумма вложения (навык выше порога смягчает ущерб на 5% за 1.0, max 25%).
     final gp = newGame(byIso('USA'), seed: 1)..cash = 10000;
-    final pyr = eventById(gp, 'g_pyramid');
-    final invest = 10000 * 0.3 * 0 + gp.monthlyIncome * Balance.pyramidInvestIncomeShare;
-    expect(pyr.choices.first.label, contains('Вложить'));
-    pyr.choices.first.apply(gp);
-    expect(gp.cash, closeTo(10000 - invest, 0.01));
-    expect(gp.badDecisions, 1);
+    expect(gp.skillChance(Skill.literacy, Balance.pyramidRecognizeLiteracy), closeTo(0.15, 1e-9));
+    final invest = gp.monthlyIncome * Balance.pyramidInvestIncomeShare;
+    GameState? pyrLose;
+    for (var seed = 1; seed <= 60 && pyrLose == null; seed++) {
+      final x = newGame(byIso('USA'), seed: seed)..cash = 10000;
+      final ev = eventById(x, 'g_pyramid');
+      expect(ev.choices.first.label, contains('Вложить'));
+      ev.choices.first.apply(x);
+      if (x.cash < 10000 - 0.01) {
+        expect(x.cash, closeTo(10000 - invest, 0.01));
+        expect(x.badDecisions, 1);
+        expect(x.log.any((e) => e.text.contains('Проверка «Финграмотность»') && e.text.contains('неудача')), isTrue);
+        pyrLose = x;
+      }
+    }
+    expect(pyrLose, isNotNull, reason: 'при Финграмотности 0 потеря достижима');
 
-    final gp2 = newGame(byIso('USA'), seed: 1)..cash = 10000;
-    gp2.skills[Skill.literacy] = Balance.pyramidRecognizeLiteracy;
-    eventById(gp2, 'g_pyramid').choices.first.apply(gp2);
-    expect(gp2.cash, 10000, reason: 'распознал пирамиду до вложения');
-    expect(gp2.skills[Skill.literacy], closeTo(Balance.pyramidRecognizeLiteracy + 0.2, 1e-9));
+    // На пороге 6.0 шанс 35%; и успех (деньги целы, +0.2), и неудача достижимы.
+    GameState? pyrWin62;
+    for (var seed = 1; seed <= 80 && pyrWin62 == null; seed++) {
+      final x = newGame(byIso('USA'), seed: seed)..cash = 10000;
+      x.skills[Skill.literacy] = Balance.pyramidRecognizeLiteracy;
+      expect(x.skillChance(Skill.literacy, Balance.pyramidRecognizeLiteracy), closeTo(0.35, 1e-9));
+      eventById(x, 'g_pyramid').choices.first.apply(x);
+      if (x.cash > 9999.99) {
+        pyrWin62 = x;
+        expect(x.skills[Skill.literacy], closeTo(Balance.pyramidRecognizeLiteracy + 0.2, 1e-6));
+        expect(x.goodDecisions, 1);
+      }
+    }
+    expect(pyrWin62, isNotNull, reason: 'при Финграмотности 6.0 распознавание достижимо');
 
-    // Без наличных варианта «Вложить» нет.
+    // Смягчение ущерба: Финграмотность 8.5 (выше порога на 2.5 → −12.5% ущерба).
+    final gm = newGame(byIso('USA'), seed: 1);
+    gm.skills[Skill.literacy] = 8.5;
+    expect(gm.skillMitigation(Skill.literacy, Balance.pyramidRecognizeLiteracy), closeTo(0.125, 1e-9));
+    expect(gm.mitigatedLoss(invest, Skill.literacy, Balance.pyramidRecognizeLiteracy), closeTo(invest * 0.875, 0.01));
+    expect(gm.skillChance(Skill.literacy, Balance.pyramidRecognizeLiteracy), closeTo(0.60, 1e-9));
+
+    // Без наличных варианта «Вложить» нет, но безопасный отказ остаётся.
     final gp3 = newGame(byIso('USA'), seed: 1)..cash = 0;
     final pyr3 = eventById(gp3, 'g_pyramid');
     expect(pyr3.choices.length, 1);
     expect(pyr3.choices.single.label, contains('Отказаться'));
 
-    // Пересмотр полиса: спор с Финграмотностью ≥ 4.5 сохраняет полис, иначе исключает.
-    final gi1 = newGame(byIso('USA'), seed: 1, expanded: true)..cash = 50000;
-    expect(gi1.toggleInsurance(InsuranceKind.health), isTrue);
-    final rev1 = gi1.availableEvents().firstWhere((e) => e.id == 'x_policy_review');
-    expect(rev1.text, contains('Здоровье'));
-    rev1.choices.first.apply(gi1);
-    expect(gi1.isInsured(InsuranceKind.health), isFalse, reason: 'Финграмотность 0 — полис исключён');
-    expect(gi1.badDecisions, 1);
+    // Пересмотр полиса: спор — проверка Финграмотности против порога 4.5;
+    // при провале полис исключается, при успехе сохраняется (+0.1); согласие — исключает всегда.
+    // При Финграмотности 0 спор чаще проигрывается: полис исключается, badDecisions +1.
+    var sawRevLose = false;
+    for (var seed = 1; seed <= 30 && !sawRevLose; seed++) {
+      final x = newGame(byIso('USA'), seed: seed, expanded: true)..cash = 50000;
+      expect(x.toggleInsurance(InsuranceKind.health), isTrue);
+      final rev = x.availableEvents().firstWhere((e) => e.id == 'x_policy_review');
+      expect(rev.text, contains('Здоровье'));
+      expect(rev.text, contains('шанс'));
+      rev.choices.first.apply(x);
+      if (!x.isInsured(InsuranceKind.health)) {
+        sawRevLose = true;
+        expect(x.badDecisions, 1);
+        expect(x.log.any((e) => e.text.contains('Проверка «Финграмотность»') && e.text.contains('неудача')), isTrue);
+      }
+    }
+    expect(sawRevLose, isTrue, reason: 'при Финграмотности 0 проигранный спор достижим');
 
-    final gi2 = newGame(byIso('USA'), seed: 1, expanded: true)..cash = 50000;
-    gi2.skills[Skill.literacy] = Balance.scamThreshold;
-    expect(gi2.toggleInsurance(InsuranceKind.health), isTrue);
-    final rev2 = gi2.availableEvents().firstWhere((e) => e.id == 'x_policy_review');
-    rev2.choices.first.apply(gi2);
-    expect(gi2.isInsured(InsuranceKind.health), isTrue, reason: 'спор выигран');
-    expect(gi2.skills[Skill.literacy], closeTo(Balance.scamThreshold + 0.1, 1e-9));
+    // На пороге 4.5 шанс 35%: успешный спор сохраняет полис и даёт +0.1 Финграмотности.
+    GameState? revWin;
+    for (var seed = 1; seed <= 80 && revWin == null; seed++) {
+      final x = newGame(byIso('USA'), seed: seed, expanded: true)..cash = 50000;
+      x.skills[Skill.literacy] = Balance.scamThreshold;
+      expect(x.toggleInsurance(InsuranceKind.health), isTrue);
+      final rev = x.availableEvents().firstWhere((e) => e.id == 'x_policy_review');
+      rev.choices.first.apply(x);
+      if (x.isInsured(InsuranceKind.health)) {
+        revWin = x;
+        expect(x.skills[Skill.literacy], closeTo(Balance.scamThreshold + 0.1, 1e-9));
+        expect(x.goodDecisions, 1);
+        expect(x.log.any((e) => e.text.contains('Проверка «Финграмотность»') && e.text.contains('успех')), isTrue);
+      }
+    }
+    expect(revWin, isNotNull, reason: 'выигранный спор достижим на одном из seed');
 
     final gi3 = newGame(byIso('USA'), seed: 1, expanded: true)..cash = 50000;
     expect(gi3.toggleInsurance(InsuranceKind.life), isTrue);

@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'dart:io';
 
 import 'package:finrun/data/balance_data.dart';
@@ -559,7 +559,7 @@ void main() {
 
     final csv = File('../data/dependencies.csv').readAsStringSync().trim().split('\n');
     final ids = csv.skip(1).where((l) => l.trim().isNotEmpty).map((l) => l.split(',').first.trim()).toSet();
-    for (var i = 48; i <= 77; i++) {
+    for (var i = 48; i <= 86; i++) {
       expect(ids, contains('D$i'), reason: 'в реестре нет ребра D$i');
     }
     for (final line in csv.skip(1).where((l) => l.trim().isNotEmpty)) {

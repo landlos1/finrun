@@ -39,6 +39,7 @@ class _LoanDialog extends StatefulWidget {
 
 class _LoanDialogState extends State<_LoanDialog> {
   String? _message;
+  bool _submitting = false; // защита от двойного нажатия: заявка уходит один раз
   int _steps = 0;
   int _termIdx = 0;
   late double _step;
@@ -231,10 +232,13 @@ class _LoanDialogState extends State<_LoanDialog> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
             onPressed: canTake
                 ? () {
+                    if (_submitting) return;
+                    _submitting = true;
                     final ok = g.takeLoan(amount, termMonths: term);
                     if (ok) {
                       Navigator.of(context).pop();
                     } else {
+                      _submitting = false;
                       setState(() => _message = g.log.isNotEmpty ? g.log.last.text : 'Банк отказал.');
                     }
                   }
@@ -267,6 +271,7 @@ class _StockDialogState extends State<_StockDialog> {
   int _maxSteps = 0;
   late double _price;
   String? _message;
+  bool _submitting = false; // подтверждение уходит один раз (preview → confirm → apply once)
 
   bool get _isBuy => widget.buy;
 
@@ -293,7 +298,8 @@ class _StockDialogState extends State<_StockDialog> {
     final amount = _amountFor(_steps);
     final spread = Balance.saleSpreadStocksPct / 100;
     final saleNow = amount * (1 - spread);
-    final canConfirm = _steps > 0 && g.actionsLeft > 0 && (_isBuy ? g.cash + 1e-6 >= amount : g.stocks + 1e-6 >= amount);
+    final quote = g.previewStockTrade(buy: _isBuy, steps: _steps);
+    final canConfirm = quote.canApply;
     final reasons = <String>[];
     if (_maxSteps < 1) {
       reasons.add(_isBuy
@@ -402,12 +408,14 @@ class _StockDialogState extends State<_StockDialog> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
             onPressed: canConfirm
                 ? () {
-                    if (_isBuy) {
-                      g.buyStocks(amount);
+                    if (_submitting) return;
+                    _submitting = true;
+                    if (g.confirmTrade(quote)) {
+                      Navigator.of(context).pop();
                     } else {
-                      g.sellStocks(amount);
+                      _submitting = false;
+                      setState(() => _message = g.log.isNotEmpty ? g.log.last.text : (quote.blockReason ?? 'Сделка не проведена.'));
                     }
-                    Navigator.of(context).pop();
                   }
                 : null,
           ),
@@ -438,6 +446,7 @@ class _GoldDialogState extends State<_GoldDialog> {
   int _maxSteps = 0;
   late double _step;
   String? _message;
+  bool _submitting = false; // подтверждение уходит один раз (preview → confirm → apply once)
 
   bool get _isBuy => widget.buy;
 
@@ -464,10 +473,8 @@ class _GoldDialogState extends State<_GoldDialog> {
     final amount = _amountFor(_steps);
     final spread = Balance.saleSpreadGoldPct / 100;
     final saleNow = amount * (1 - spread);
-    final canConfirm = _steps > 0 &&
-        g.actionsLeft > 0 &&
-        amount > 0.01 &&
-        (_isBuy ? g.cash + 1e-6 >= amount : g.gold + 1e-6 >= amount);
+    final quote = g.previewGoldTrade(buy: _isBuy, steps: _steps);
+    final canConfirm = quote.canApply;
 
     return AlertDialog(
       backgroundColor: InkColors.paper,
@@ -569,12 +576,14 @@ class _GoldDialogState extends State<_GoldDialog> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
             onPressed: canConfirm
                 ? () {
-                    if (_isBuy) {
-                      g.buyGold(amount);
+                    if (_submitting) return;
+                    _submitting = true;
+                    if (g.confirmTrade(quote)) {
+                      Navigator.of(context).pop();
                     } else {
-                      g.sellGold(amount);
+                      _submitting = false;
+                      setState(() => _message = g.log.isNotEmpty ? g.log.last.text : (quote.blockReason ?? 'Сделка не проведена.'));
                     }
-                    Navigator.of(context).pop();
                   }
                 : null,
           ),
@@ -673,7 +682,8 @@ class _BusinessCatalogDialogState extends State<_BusinessCatalogDialog> {
     final range = g.businessMonthlyRange(kind, price);
     final expected = price * rate / 100 * Balance.businessRampFactor[kind.index];
     final owned = g.businesses.where((b) => b.kind == kind).length;
-    final canBuy = g.businessAvailable && g.cash + 1e-6 >= price && g.actionsLeft > 0;
+    final quote = g.previewBusinessPurchase(kind);
+    final canBuy = quote.canApply;
     final skill = kind.skill;
     final ramp = Balance.businessRampMonths[kind.index];
     final sub = [
@@ -727,11 +737,11 @@ class _BusinessCatalogDialogState extends State<_BusinessCatalogDialog> {
                   onPressed: canBuy
                       ? () {
                           final before = g.businesses.length;
-                          g.buyBusiness(kind);
                           setState(() {
-                            _message = g.businesses.length > before
+                            final ok = quote.applied || g.confirmTrade(quote);
+                            _message = ok && g.businesses.length > before
                                 ? null
-                                : 'Не хватило наличных или действий на «${kind.ruName}».';
+                                : (quote.blockReason ?? (g.log.isNotEmpty ? g.log.last.text : 'Сделка не проведена.'));
                           });
                         }
                       : null,

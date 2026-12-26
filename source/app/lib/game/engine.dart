@@ -231,6 +231,49 @@ double annuityPayment(double principal, double annualRatePct, int months) {
   return principal * r / (1 - factor);
 }
 
+/// Предпросмотр сделки (v0.7): preview → confirm → apply once → журнал.
+/// Создаётся методами GameState.previewStockTrade / previewGoldTrade /
+/// previewBusinessPurchase и применяется только через [GameState.confirmTrade].
+/// Повторное подтверждение того же предложения невозможно ([applied]).
+class TradeQuote {
+  final String asset; // 'stocks' | 'gold' | 'business'
+  final bool buy;
+  final String title;
+  final double amount; // покупка — списание; продажа — стоимость позиции до спреда
+  final int steps; // шагов AmountPicker (0 у бизнеса)
+  final BusinessKind? businessKind;
+  final bool canApply;
+  final String? blockReason; // причина, по которой кнопка неактивна
+  final double cashBefore;
+  final double cashAfter;
+  final double assetBefore;
+  final double assetAfter;
+  final double fee; // спред/комиссия при продаже (0 при покупке)
+  final double gain; // прибыль до налога (0, если её нет)
+  final int actionCost;
+
+  /// Уже применено через confirmTrade — защита от двойного нажатия.
+  bool applied = false;
+
+  TradeQuote({
+    required this.asset,
+    required this.buy,
+    required this.title,
+    required this.amount,
+    required this.canApply,
+    required this.blockReason,
+    required this.cashBefore,
+    required this.cashAfter,
+    required this.assetBefore,
+    required this.assetAfter,
+    required this.fee,
+    required this.gain,
+    this.steps = 0,
+    this.businessKind,
+    this.actionCost = 1,
+  });
+}
+
 const int kMonthsTarget = 24;
 
 /// [startingSkills] — стартовое распределение навыков (например, {Skill.career: 1.5}).
@@ -582,6 +625,37 @@ class GameState {
   /// (в нейтральном режиме — 6.0 для всех).
   double get negotiateThreshold =>
       Balance.negotiationBaseThreshold + (gender == Gender.female && genderAdjust ? genderGap * Balance.genderNegotiationPenalty : 0.0);
+
+  // ---------- Проверки навыков (v0.7): шанс успеха и смягчение ущерба ----------
+  /// Шанс успеха проверки [skill] против порога [threshold]:
+  /// 35% + 10 п.п. × (уровень − порог), в границах 15%…85% (balance.json → skills.check*).
+  double skillChance(Skill skill, double threshold) =>
+      (Balance.skillCheckBaseChance + Balance.skillCheckPerLevelPp * ((skills[skill] ?? 0.0) - threshold))
+          .clamp(Balance.skillCheckMinChance, Balance.skillCheckMaxChance)
+          .toDouble();
+
+  /// Смягчение ущерба навыком: −5% за каждую 1.0 уровня выше порога, максимум −25%.
+  double skillMitigation(Skill skill, double threshold) {
+    final above = math.max(0.0, (skills[skill] ?? 0.0) - threshold);
+    return (above * Balance.skillMitigationPerLevelPct).clamp(0.0, Balance.skillMitigationMaxPct).toDouble() / 100;
+  }
+
+  /// Ущерб с учётом смягчения навыком (не меньше нуля).
+  double mitigatedLoss(double baseLoss, Skill skill, double threshold) =>
+      math.max(0.0, baseLoss * (1 - skillMitigation(skill, threshold)));
+
+  /// Бросок проверки навыка: true — успех с шансом [skillChance].
+  bool rollSkill(Skill skill, double threshold) => rng.nextDouble() < skillChance(skill, threshold);
+
+  /// Запись результата проверки навыка в журнал: навык, порог, шанс, успех/неудача.
+  void logSkillCheck(Skill skill, double threshold, bool success, String detail) {
+    final chance = (skillChance(skill, threshold) * 100).round();
+    log.add(GameLogEntry(
+        month,
+        'Проверка «${skill.ruName}» ${(skills[skill] ?? 0.0).toStringAsFixed(1)} против порога ${threshold.toStringAsFixed(1)} '
+        '(шанс $chance%): ${success ? 'успех' : 'неудача'} — $detail.',
+        success ? 'milestone' : 'event'));
+  }
 
   // ---------- Налоги ----------
   double get _baseTaxRate => (c.taxRate / 100).clamp(0.0, 1.0).toDouble();
@@ -1582,6 +1656,173 @@ class GameState {
     log.add(GameLogEntry(month, 'Продал валюту/золото на ${fmtUsd(a)} → ${fmtUsd(got)} (спред ${Balance.saleSpreadGoldPct.round()}%).', 'action'));
   }
 
+  // ---------- Сделки v0.7: preview → confirm → apply once → журнал ----------
+  static const String _noActionsReason = 'Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.';
+  static const String _pickStepsReason = 'Выберите количество: нажмите «+» или сдвиньте ползунок вправо.';
+
+  String? _tradeBlockBase() {
+    if (finished) return 'Партия завершена.';
+    if (boardCard != null) return 'Сначала завершите карточку хода.';
+    if (actionsLeft <= 0) return _noActionsReason;
+    return null;
+  }
+
+  /// Предпросмотр сделки с акциями: [steps] — количество шагов AmountPicker
+  /// (цена единицы = [stockUnitPrice]). Состояние игры не меняет.
+  TradeQuote previewStockTrade({required bool buy, required int steps}) {
+    final price = stockUnitPrice;
+    final s = math.max(0, steps);
+    final amount = buy ? s * price : math.min(stocks, s * price);
+    final spread = Balance.saleSpreadStocksPct / 100;
+    final saleNow = amount * (1 - spread);
+    String? reason = _tradeBlockBase();
+    if (reason == null && buy && !c.stockMarket) reason = 'В этой стране нет рынка акций.';
+    if (reason == null && s < 1) reason = _pickStepsReason;
+    if (reason == null && buy && cash + 1e-6 < amount) {
+      reason = 'Недостаточно наличных: нужно ${fmtUsd(amount)}, есть ${fmtUsd(cash)}.';
+    }
+    if (reason == null && !buy && amount <= 0.01) {
+      reason = 'В портфеле нет акций для продажи.';
+    }
+    if (reason == null && !buy && stocks + 1e-6 < amount) {
+      reason = 'В портфеле недостаточно акций.';
+    }
+    return TradeQuote(
+      asset: 'stocks',
+      buy: buy,
+      title: buy ? 'Купить акции' : 'Продать акции',
+      amount: amount,
+      steps: s,
+      canApply: reason == null,
+      blockReason: reason,
+      cashBefore: cash,
+      cashAfter: buy ? cash - amount : cash + saleNow,
+      assetBefore: stocks,
+      assetAfter: buy ? stocks + amount : stocks - amount,
+      fee: buy ? 0.0 : amount - saleNow,
+      gain: 0.0,
+    );
+  }
+
+  /// Предпросмотр сделки с золотом/валютой: [steps] — шаги AmountPicker
+  /// (шаг = [tradeStep]). Состояние игры не меняет.
+  TradeQuote previewGoldTrade({required bool buy, required int steps}) {
+    final step = tradeStep;
+    final s = math.max(0, steps);
+    final amount = buy ? s * step : math.min(gold, s * step);
+    final spread = Balance.saleSpreadGoldPct / 100;
+    final saleNow = amount * (1 - spread);
+    String? reason = _tradeBlockBase();
+    if (reason == null && s < 1) reason = _pickStepsReason;
+    if (reason == null && buy && cash + 1e-6 < amount) {
+      reason = 'Недостаточно наличных: нужно ${fmtUsd(amount)}, есть ${fmtUsd(cash)}.';
+    }
+    if (reason == null && !buy && amount <= 0.01) {
+      reason = 'Золота и валюты нет — продавать нечего.';
+    }
+    if (reason == null && !buy && gold + 1e-6 < amount) {
+      reason = 'Золота и валюты нет — продавать нечего.';
+    }
+    return TradeQuote(
+      asset: 'gold',
+      buy: buy,
+      title: buy ? 'Купить золото/валюту' : 'Продать золото/валюту',
+      amount: amount,
+      steps: s,
+      canApply: reason == null,
+      blockReason: reason,
+      cashBefore: cash,
+      cashAfter: buy ? cash - amount : cash + saleNow,
+      assetBefore: gold,
+      assetAfter: buy ? gold + amount : gold - amount,
+      fee: buy ? 0.0 : amount - saleNow,
+      gain: 0.0,
+    );
+  }
+
+  /// Предпросмотр покупки бизнеса вида [kind] (1 действие, только наличные).
+  TradeQuote previewBusinessPurchase(BusinessKind kind) {
+    final price = businessPriceOf(kind);
+    String? reason = _tradeBlockBase();
+    if (reason == null && !businessAvailable) reason = 'В этой стране частный бизнес недоступен.';
+    if (reason == null && cash + 1e-9 < price) {
+      reason = 'Не хватает наличных: нужно ${fmtUsd(price)}, есть ${fmtUsd(cash)}.';
+    }
+    return TradeQuote(
+      asset: 'business',
+      buy: true,
+      title: 'Купить бизнес «${kind.ruName}»',
+      amount: price,
+      steps: 0,
+      businessKind: kind,
+      canApply: reason == null,
+      blockReason: reason,
+      cashBefore: cash,
+      cashAfter: cash - price,
+      assetBefore: businessValue,
+      assetAfter: businessValue + price,
+      fee: 0.0,
+      gain: 0.0,
+    );
+  }
+
+  /// Подтвердить и применить сделку ровно один раз. Повторное подтверждение
+  /// того же [TradeQuote] или устаревшее предложение отклоняется без изменения
+  /// состояния (возвращает false); при отказе причина пишется в журнал.
+  bool confirmTrade(TradeQuote q) {
+    if (q.applied) return false;
+    if (!q.canApply) {
+      log.add(GameLogEntry(month, 'Сделка не проведена: ${q.blockReason ?? 'условия не выполнены'}.', 'info'));
+      return false;
+    }
+    final baseBlock = _tradeBlockBase();
+    if (baseBlock != null) {
+      log.add(GameLogEntry(month, 'Сделка не проведена: $baseBlock', 'info'));
+      return false;
+    }
+    final TradeQuote fresh;
+    switch (q.asset) {
+      case 'stocks':
+        fresh = previewStockTrade(buy: q.buy, steps: q.steps);
+      case 'gold':
+        fresh = previewGoldTrade(buy: q.buy, steps: q.steps);
+      case 'business':
+        if (q.businessKind == null) return false;
+        fresh = previewBusinessPurchase(q.businessKind!);
+      default:
+        return false;
+    }
+    if (!fresh.canApply ||
+        (fresh.amount - q.amount).abs() > 0.01 ||
+        (fresh.cashBefore - q.cashBefore).abs() > 0.01) {
+      log.add(GameLogEntry(
+          month,
+          'Сделка не проведена: ${fresh.blockReason ?? 'условия предложения изменились — обновите расчёт'}.',
+          'info'));
+      return false;
+    }
+    final logBefore = log.length;
+    switch (q.asset) {
+      case 'stocks':
+        if (q.buy) {
+          buyStocks(q.amount);
+        } else {
+          sellStocks(q.amount);
+        }
+      case 'gold':
+        if (q.buy) {
+          buyGold(q.amount);
+        } else {
+          sellGold(q.amount);
+        }
+      case 'business':
+        if (!buyBusiness(q.businessKind!)) return false;
+    }
+    if (log.length == logBefore) return false;
+    q.applied = true;
+    return true;
+  }
+
   /// Погасить потребительский долг и/или кредит банка (сначала более дорогой).
   void payDebt(double amount) {
     if (!_actionGuard() || (consumerDebt <= 0 && bankLoan <= 0)) return;
@@ -1683,13 +1924,13 @@ class GameState {
 
   /// Купить бизнес вида [kind] (v0.6): 1 действие, полная оплата наличными.
   /// Цена = businessPriceOf(kind); прибыль показывается после операционных расходов
-  /// и до личных налогов; риск и этап запуска зависят от вида.
-  void buyBusiness(BusinessKind kind) {
-    if (!_actionGuard() || !businessAvailable) return;
+  /// и до личных налогов; риск и этап запуска зависят от вида. true — покупка прошла.
+  bool buyBusiness(BusinessKind kind) {
+    if (!_actionGuard() || !businessAvailable) return false;
     final price = businessPriceOf(kind);
     if (cash + 1e-9 < price) {
       log.add(GameLogEntry(month, 'На «${kind.ruName}» нужно ${fmtUsd(price)} наличными — не хватает ${fmtUsd(price - cash)}.', 'info'));
-      return;
+      return false;
     }
     _useAction();
     cash -= price;
@@ -1702,6 +1943,7 @@ class GameState {
         '(диапазон ${fmtUsd(r[0])}…${fmtUsd(r[1])}, риск ${kind.riskLabel}, навык «${kind.skill.ruName}»), после операционных расходов, до личных налогов.',
         'milestone'));
     _checkEnd();
+    return true;
   }
 
   /// Добавить бизнес в портфель (покупка, сделка события, тесты).
@@ -2396,19 +2638,21 @@ class GameState {
   /// Розыгрыш события: доступные карточки → кулдаун → запрет двух тяжёлых подряд →
   /// лимит серии негативных подряд → категория по весам сложности →
   /// взвешенный выбор внутри категории. Счётчики категорий — в [eventToneCounts].
-  GameEvent? drawEvent() {
-    final deck = availableEvents();
-    if (deck.isEmpty) return null;
-    var pool = deck.where((e) => !_onEventCooldown(e)).toList();
+  /// [deck] — заранее собранная колода для Монте-Карло (тот же алгоритм без
+  /// повторной сборки карточек на каждом розыгрыше).
+  GameEvent? drawEvent({List<GameEvent>? deck}) {
+    final cards = deck ?? availableEvents();
+    if (cards.isEmpty) return null;
+    var pool = cards.where((e) => !_onEventCooldown(e)).toList();
     if (pool.isEmpty) {
       // Все карточки на кулдауне: берём те, что выпадали давнее всего (а не любые подряд).
       int lastIndex(GameEvent e) => _recentEvents.lastIndexOf(e.id);
       var oldest = 1 << 30;
-      for (final e in deck) {
+      for (final e in cards) {
         final idx = lastIndex(e);
         if (idx < oldest) oldest = idx;
       }
-      pool = deck.where((e) => lastIndex(e) == oldest).toList();
+      pool = cards.where((e) => lastIndex(e) == oldest).toList();
     }
     if (_heavyBlock > 0) {
       final light = pool.where((e) => !e.heavy).toList();

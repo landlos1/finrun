@@ -310,6 +310,22 @@ void main() {
     expect(find.byType(HardButton), findsNothing);
   });
 
+  testWidgets('защита от двойного нажатия: двойной тап по подтверждению покупает акции один раз', (tester) async {
+    final g = newGame(byIso('USA'), seed: 1)..cash = 50000;
+    final unit = g.stockUnitPrice;
+    await pumpHost(tester, g, openLabel: 'OPEN_STOCK', open: (ctx, g) => showStockDialog(ctx, g, buy: true));
+    // Стартовые 5 шагов = 5 акций; два тапа подряд без перерисовки между ними.
+    final btn = find.byType(HardButton);
+    expect(tester.widget<HardButton>(btn).onPressed, isNotNull);
+    await tester.tap(btn);
+    await tester.tap(btn, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(g.stocks, closeTo(unit * 5, 0.01), reason: 'покупка прошла ровно один раз');
+    expect(g.cash, closeTo(50000 - unit * 5, 0.01));
+    expect(g.actionsLeft, 1);
+    expect(g.log.where((e) => e.text.contains('Купил акции')).length, 1);
+  });
+
   testWidgets('каталог бизнесов: 7 видов, цена/прибыль/риск/навык, покупка и блокировка без наличных', (tester) async {
     final g = newGame(byIso('USA'), seed: 1)..cash = 60000;
     final sym = g.c.symbol;

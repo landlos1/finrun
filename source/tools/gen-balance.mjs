@@ -32,6 +32,14 @@ const map = [
   ['doodadResistThreshold', 'double', raw.skills.doodadResistThreshold],
   ['scamThreshold', 'double', raw.skills.scamThreshold],
   ['scamHardThreshold', 'double', raw.skills.scamHardThreshold],
+  // v0.7: формула проверки навыка 35% + 10 п.п. × (уровень − порог), 15…85%;
+  // смягчение ущерба 5% за 1.0 навыка выше порога, максимум 25%.
+  ['skillCheckBaseChance', 'double', raw.skills.checkBaseChance],
+  ['skillCheckPerLevelPp', 'double', raw.skills.checkPerLevelPp],
+  ['skillCheckMinChance', 'double', raw.skills.checkMinChance],
+  ['skillCheckMaxChance', 'double', raw.skills.checkMaxChance],
+  ['skillMitigationPerLevelPct', 'double', raw.skills.mitigationPerLevelPct],
+  ['skillMitigationMaxPct', 'double', raw.skills.mitigationMaxPct],
 
   ['femaleIncomeBase', 'double', raw.gender.femaleIncomeBase],
   ['femaleIncomeEqualityShare', 'double', raw.gender.femaleIncomeEqualityShare],
@@ -153,6 +161,8 @@ const map = [
   ['pyramidRecognizeLiteracy', 'double', raw.events.pyramidRecognizeLiteracy],
   ['stockDropMinPct', 'double', raw.events.stockDropMinPct],
   ['stockDropMaxPct', 'double', raw.events.stockDropMaxPct],
+  // v0.7: явные веса карточек внутри категории (id → вес); покрытие всех карточек — в тестах.
+  ['eventCardWeights', 'Map<String, double>', raw.events.cardWeights],
 
   // Механики v3: «Расширенные финансы» (режим с флагом expanded; классика по умолчанию).
   ['rulesetVersion', 'int', raw.expansion.rulesetVersion],
@@ -183,6 +193,10 @@ const map = [
   ['cardDrawShare', 'double', raw.expansion.cardDrawShare],
   ['mfiDrawShare', 'double', raw.expansion.mfiDrawShare],
   ['freedomStableMonths', 'int', raw.expansion.freedomStableMonths],
+
+  // Реестр единиц измерения (v0.7): все числовые листья balance.json описаны в units.map.
+  ['unitMap', 'Map<String, String>', raw.units.map],
+  ['unitLegend', 'Map<String, String>', raw.units.legend],
 ];
 
 // Плоский JS-объект для docs/balance.js (тот же camelCase).
@@ -195,20 +209,71 @@ const jsNames = {
 for (const [name, type, value] of map) {
   if (type === 'int' || type === 'double') flat[jsNames[name] ?? name] = value;
   else if (type === 'List<int>') flat[jsNames[name] ?? name] = value.map((x) => Number(x));
-  else flat[jsNames[name] ?? name] = value.map((x) => Number(x));
+  else if (type.startsWith('List<')) flat[jsNames[name] ?? name] = value.map((x) => Number(x));
+  else if (type === 'Map<String, double>') flat[jsNames[name] ?? name] = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, Number(v)]));
+  else flat[jsNames[name] ?? name] = { ...value };
 }
 flat.scoreWeights = raw.score.weights;
 
 // ---------- Проверка целостности: ни одна константа не потеряна и не равна undefined ----------
 for (const [name, type, value] of map) {
   const isList = type.startsWith('List<');
-  const bad = isList
-    ? !Array.isArray(value) || value.some((x) => typeof x !== 'number' || !Number.isFinite(x))
-    : typeof value !== 'number' || !Number.isFinite(value);
+  const isMap = type.startsWith('Map<');
+  let bad;
+  if (isList) bad = !Array.isArray(value) || value.some((x) => typeof x !== 'number' || !Number.isFinite(x));
+  else if (isMap) {
+    const entries = value && typeof value === 'object' && !Array.isArray(value) ? Object.values(value) : [];
+    bad = entries.length === 0;
+    if (!bad) {
+      if (type === 'Map<String, double>') bad = entries.some((x) => typeof x !== 'number' || !Number.isFinite(x));
+      else bad = entries.some((x) => typeof x !== 'string' || x.length === 0);
+    }
+  } else bad = typeof value !== 'number' || !Number.isFinite(value);
   if (bad) {
     console.error('balance: некорректное или отсутствующее значение для константы ' + name + ' (' + type + ')');
     process.exit(1);
   }
+}
+
+// ---------- Реестр единиц измерения (v0.7): полнота покрытия всех числовых листьев ----------
+const unitLegend = raw.units && raw.units.legend;
+const unitMap = raw.units && raw.units.map;
+const FLAT_MAP_PATHS = new Set(['events.cardWeights']);
+const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
+const collectLeaves = (obj, prefix = '') => {
+  const out = [];
+  if (Array.isArray(obj)) {
+    const flatNums = obj.length > 0 && obj.every(isNum);
+    const flatMaps = obj.length > 0 && obj.every((x) => x && typeof x === 'object' && !Array.isArray(x) && Object.values(x).every(isNum));
+    if (flatNums || flatMaps) out.push(prefix);
+    else { console.error('balance: неожиданный список в units-проверке: ' + prefix); process.exit(1); }
+  } else if (obj && typeof obj === 'object') {
+    if (FLAT_MAP_PATHS.has(prefix)) {
+      if (!Object.values(obj).every(isNum)) { console.error('balance: карта весов должна быть числовой: ' + prefix); process.exit(1); }
+      out.push(prefix);
+    } else {
+      for (const [k, v] of Object.entries(obj)) out.push(...collectLeaves(v, prefix ? prefix + '.' + k : k));
+    }
+  } else if (isNum(obj)) out.push(prefix);
+  return out;
+};
+if (!unitLegend || !unitMap || typeof unitLegend !== 'object' || typeof unitMap !== 'object') {
+  console.error('balance: нет секции units (legend + map)');
+  process.exit(1);
+}
+{
+  const src = {};
+  for (const [k, v] of Object.entries(raw)) if (k !== 'meta' && k !== 'units') src[k] = v;
+  const leaves = new Set(collectLeaves(src));
+  const mapped = new Set(Object.keys(unitMap));
+  const missing = [...leaves].filter((x) => !mapped.has(x));
+  const extra = [...mapped].filter((x) => !leaves.has(x));
+  const badCodes = [...new Set(Object.values(unitMap))].filter((x) => !(x in unitLegend));
+  if (missing.length || extra.length || badCodes.length) {
+    console.error('balance: units.map не совпадает с константами — не описаны: [' + missing.join(', ') + '], лишние: [' + extra.join(', ') + '], неизвестные единицы: [' + badCodes.join(', ') + ']');
+    process.exit(1);
+  }
+  flat.unitLegend = { ...unitLegend };
 }
 const names = new Set();
 for (const [name] of map) {
@@ -220,11 +285,19 @@ for (const [name] of map) {
 }
 
 // ---------- Dart ----------
+const escDartStr = (s) => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\$/g, '\\$') + "'";
 const dartVal = (type, v) => {
   if (type === 'int') return String(Math.round(v));
   if (type === 'double') return Number.isInteger(v) ? v.toFixed(1) : String(v);
   if (type === 'List<int>') return '[' + v.map((x) => Math.round(x)).join(', ') + ']';
-  return '[' + v.map((x) => (Number.isInteger(x) ? x.toFixed(1) : String(x))).join(', ') + ']';
+  if (type.startsWith('List<')) return '[' + v.map((x) => (Number.isInteger(x) ? x.toFixed(1) : String(x))).join(', ') + ']';
+  if (type === 'Map<String, double>') {
+    return '{' + Object.keys(v).sort().map((k) => escDartStr(k) + ': ' + (Number.isInteger(v[k]) ? v[k].toFixed(1) : String(v[k]))).join(', ') + '}';
+  }
+  if (type === 'Map<String, String>') {
+    return '{' + Object.keys(v).sort().map((k) => escDartStr(k) + ': ' + escDartStr(v[k])).join(', ') + '}';
+  }
+  throw new Error('unknown type ' + type);
 };
 
 let dart = `// GENERATED FILE — источник: data/balance.json (tools/gen-balance.mjs).
