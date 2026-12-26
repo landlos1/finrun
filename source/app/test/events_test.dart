@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:finrun/data/balance_data.dart';
@@ -58,11 +58,28 @@ void main() {
     final keep = 1 - Balance.depositWithdrawPenaltyPct / 100;
     expect(g3.deposit, closeTo(50000 - (cost3 - 100) / keep, 0.05));
 
-    // г) нет ни наличных, ни ликвидных активов: остаётся только рассрочка.
+    // г) нет ни наличных, ни ликвидных активов: рассрочка и (в стране с банком) кредит банка.
     final g4 = newGame(c, seed: 1)..cash = 0;
     ev = eventById(g4, 'g_medical');
-    expect(ev.choices.length, 1);
-    expect(ev.choices.single.label, contains('рассрочку'));
+    expect(ev.choices.any((ch) => ch.label.contains('рассрочку')), isTrue);
+    final loanChoice = ev.choices.where((ch) => ch.label.contains('кредит банка')).toList();
+    expect(loanChoice.length, 1, reason: 'в Швейцарии банк одобряет небольшой кредит на счёт');
+    expect(loanChoice.single.label, contains('мес.'));
+    expect(loanChoice.single.hint, contains('платёж'));
+    // Оплата кредитом банка: счёт оплачен, кредит оформлен, действие не потрачено.
+    final cost4 = g4.monthlyExpenses * 0.7;
+    final actions0 = g4.actionsLeft;
+    loanChoice.single.apply(g4);
+    expect(g4.bankLoan, closeTo(cost4, 0.01));
+    expect(g4.cash, closeTo(0, 0.01));
+    expect(g4.actionsLeft, actions0, reason: 'оплата счёта в событии не тратит действие');
+    expect(g4.log.any((e) => e.text.contains('Кредит в банке')), isTrue);
+
+    // Без банка (КНДР) остаётся только рассрочка.
+    final gPrk = newGame(byIso('PRK'), seed: 1)..cash = 0;
+    final evPrk = eventById(gPrk, 'g_medical');
+    expect(evPrk.choices.length, 1);
+    expect(evPrk.choices.single.label, contains('рассрочку'));
 
     // д) необязательная покупка (курс) при нехватке наличных не предлагается.
     final g5 = newGame(c, seed: 1)..cash = 0;
@@ -539,7 +556,11 @@ void main() {
     }
     expect(Balance.scamLossShare, (ev['scamLossShare'] as num).toDouble());
     expect(Balance.friendReturnNetwork, (ev['friendReturnNetwork'] as num).toDouble());
-    expect(Balance.carPriceIncomeMult, (ev['carPriceIncomeMult'] as num).toDouble());
+    final car = bal['car'] as Map<String, dynamic>;
+    expect(Balance.carPriceIncomeMult, (car['priceIncomeMult'] as num).toDouble());
+    expect(Balance.carOwnershipCostPct, (car['ownershipCostPct'] as num).toDouble());
+    expect(Balance.carTaxiGrossIncomeShare, (car['taxiGrossIncomeShare'] as num).toDouble());
+    expect([for (final v in car['depreciationAnnualPct'] as List) (v as num).toDouble()], Balance.carDepreciationAnnualPct);
     expect(Balance.payCutPct, (ev['payCutPct'] as num).toDouble());
     expect(Balance.payCutKeepCareer, (ev['payCutKeepCareer'] as num).toDouble());
     expect(Balance.jobBonusBaseShare, (ev['jobBonusBaseShare'] as num).toDouble());
@@ -559,7 +580,7 @@ void main() {
 
     final csv = File('../data/dependencies.csv').readAsStringSync().trim().split('\n');
     final ids = csv.skip(1).where((l) => l.trim().isNotEmpty).map((l) => l.split(',').first.trim()).toSet();
-    for (var i = 48; i <= 86; i++) {
+    for (var i = 48; i <= 94; i++) {
       expect(ids, contains('D$i'), reason: 'в реестре нет ребра D$i');
     }
     for (final line in csv.skip(1).where((l) => l.trim().isNotEmpty)) {

@@ -206,6 +206,8 @@ class LoanOffer {
   final double totalPaid;
   final double overpayment;
   final double paymentToIncome; // платёж / месячный доход
+  final double debtServiceAfter; // все платежи по долгам после кредита / месячный доход
+  final double maxDebtService; // лимит платежей по долгам (credit.maxPti = 40% дохода)
 
   const LoanOffer({
     required this.amount,
@@ -219,6 +221,8 @@ class LoanOffer {
     this.totalPaid = 0,
     this.overpayment = 0,
     this.paymentToIncome = 0,
+    this.debtServiceAfter = 0,
+    this.maxDebtService = 0,
   });
 }
 
@@ -236,12 +240,13 @@ double annuityPayment(double principal, double annualRatePct, int months) {
 /// previewBusinessPurchase и применяется только через [GameState.confirmTrade].
 /// Повторное подтверждение того же предложения невозможно ([applied]).
 class TradeQuote {
-  final String asset; // 'stocks' | 'gold' | 'business'
+  final String asset; // 'stocks' | 'gold' | 'business' | 'car'
   final bool buy;
   final String title;
   final double amount; // покупка — списание; продажа — стоимость позиции до спреда
-  final int steps; // шагов AmountPicker (0 у бизнеса)
+  final int steps; // шагов AmountPicker (0 у бизнеса и авто)
   final BusinessKind? businessKind;
+  final CarClass? carClass;
   final bool canApply;
   final String? blockReason; // причина, по которой кнопка неактивна
   final double cashBefore;
@@ -270,8 +275,25 @@ class TradeQuote {
     required this.gain,
     this.steps = 0,
     this.businessKind,
+    this.carClass,
     this.actionCost = 1,
   });
+}
+
+/// Класс автомобиля (v0.8): цена, амортизация и содержание зависят от класса.
+enum CarClass { economy, universal, luxury }
+
+extension CarClassInfo on CarClass {
+  String get ruName => switch (this) {
+        CarClass.economy => 'Эконом',
+        CarClass.universal => 'Универсал',
+        CarClass.luxury => 'Дорогая',
+      };
+  String get hint => switch (this) {
+        CarClass.economy => 'Дешёвый вход, минимальная амортизация',
+        CarClass.universal => 'Золотая середина по цене и износу',
+        CarClass.luxury => 'Высокая цена и самое быстрое обесценивание',
+      };
 }
 
 const int kMonthsTarget = 24;
@@ -332,9 +354,11 @@ class GameState {
   final List<BusinessAsset> businesses = [];
   double get businessValue => businesses.fold(0.0, (a, b) => a + b.value);
 
-  /// Автомобиль (покупка во вкладке «Рынок» в режиме expanded): даёт актив,
-  /// расходы на содержание и открывает событие ДТП и полис «Авто».
+  /// Автомобиль (v0.8): класс, стоимость, износ и подработки (такси/курьер).
+  /// Покупка — вкладка «Рынок»; в expanded также открывает полис «Авто» и событие ДТП.
   double carValue = 0;
+  CarClass? carClass; // null — авто получено не через покупку (тесты/события) → считается «Эконом»
+  int carBrokenMonths = 0; // авто в ремонте: подработки недоступны, пока > 0
   bool get hasCar => carValue > 1;
 
   int charityTurns = 0; // сколько ходов ещё действует «благотворительность» (2 кубика)
@@ -425,6 +449,25 @@ class GameState {
   double lastBusinessIncome = 0;
   double lastBusinessExpected = 0;
 
+  // ---------- Отчёт месяца v0.8: мост «начальный капитал → конечный капитал» ----------
+  /// Капитал (netWorth) на начало и конец закрытого месяца.
+  double lastMonthOpenWorth = 0;
+  double lastMonthCloseWorth = 0;
+  /// Реализованный поток месяца = Δкапитала − переоценка; из чего он состоит:
+  /// операционный (доход − расходы − проценты − страховки/подписки), разовые и
+  /// страховые поступления, прочие операции (события, комиссии, спреды, возвраты долгов).
+  double lastMonthRealizedFlow = 0;
+  double lastMonthOperatingFlow = 0;
+  double lastMonthWindfallFlow = 0;
+  double lastMonthOtherFlow = 0;
+  /// Нереализованная переоценка активов за месяц (акции, золото, жильё, аренда, авто).
+  double lastMonthRevaluation = 0;
+  double lastMonthRevalStocks = 0;
+  double lastMonthRevalGold = 0;
+  double lastMonthRevalHome = 0;
+  double lastMonthRevalRental = 0;
+  double lastMonthRevalCar = 0;
+
   int lastRaiseMonth = -999;
   int lastCharityMonth = -999;
 
@@ -475,19 +518,23 @@ class GameState {
   /// сразу на наличные; не входит в оклад, пассивный доход и цель свободы.
   /// [kind]: work (подработка/премия/бонус), dividends, rent, business, other —
   /// разовый доход месяца; loan_return — возврат выданного долга (не доход).
-  void creditOneOff(double amount, {required String kind, String? reason}) {
+  /// [logEntry] = false — вызывающий сам пишет подробную запись в журнал
+  /// (например, подработка такси/курьер: одна операция — одна запись).
+  void creditOneOff(double amount, {required String kind, String? reason, bool logEntry = true}) {
     if (amount <= 0.01) return;
     cash += amount;
     if (kind == 'loan_return') {
       _loanReturnMonth += amount;
-      log.add(GameLogEntry(month, 'Возврат долга${reason != null ? ' ($reason)' : ''}: +${fmtUsd(amount)} (не доход).', 'income'));
+      if (logEntry) log.add(GameLogEntry(month, 'Возврат долга${reason != null ? ' ($reason)' : ''}: +${fmtUsd(amount)} (не доход).', 'income'));
       return;
     }
     _oneOffMonth += amount;
     _oneOffByKind[kind] = (_oneOffByKind[kind] ?? 0) + amount;
-    log.add(GameLogEntry(month,
-        'Разовый доход (${_oneOffKindRu(kind)})${reason != null ? ' — $reason' : ''}: +${fmtUsd(amount)} после налогов (в пассив и цель свободы не входит).',
-        'income'));
+    if (logEntry) {
+      log.add(GameLogEntry(month,
+          'Разовый доход (${_oneOffKindRu(kind)})${reason != null ? ' — $reason' : ''}: +${fmtUsd(amount)} после налогов (в пассив и цель свободы не входит).',
+          'income'));
+    }
   }
 
   static String _oneOffKindRu(String kind) => switch (kind) {
@@ -709,9 +756,26 @@ class GameState {
       ownsHome ? homeValue * Balance.homeOwnershipCostPct / 100 / 12 : 0.0;
   double get rentalOwnershipCostMonthly => rentalValue * Balance.rentalRepairPct / 100 / 12;
 
-  /// Автомобиль: цена = carPriceIncomeMult × месячный оклад, содержание — carOwnershipCostPct %/год.
-  double get carPrice => monthlyIncome * Balance.carPriceIncomeMult;
+  /// Автомобиль (v0.8): базовая цена = carPriceIncomeMult × месячный оклад; класс
+  /// умножает цену (эконом 1.0, универсал 1.35, дорогая 2.0) и задаёт амортизацию
+  /// 8% / 10% / 15% в год (в реальном выражении). Содержание — 4% текущей стоимости в год.
+  double carPriceOf(CarClass cls) => monthlyIncome * Balance.carPriceIncomeMult * Balance.carClassPriceMult[cls.index];
+  double get carPrice => carPriceOf(CarClass.economy);
+  CarClass get effectiveCarClass => carClass ?? CarClass.economy;
+  double get carDepreciationAnnualPct => Balance.carDepreciationAnnualPct[effectiveCarClass.index];
+  double get carDepreciationMonthlyFactor => math.pow(1 - carDepreciationAnnualPct / 100, 1 / 12).toDouble();
   double get carOwnershipCostMonthly => carValue * Balance.carOwnershipCostPct / 100 / 12;
+
+  // Подработки на машине (v0.8, 1 действие): такси и курьер. Валовый доход и
+  // топливо/износ — доли месячного оклада; Инициатива ≥ 5 даёт +20% к чистому.
+  double get taxiGross => monthlyIncome * Balance.carTaxiGrossIncomeShare;
+  double get taxiCosts => monthlyIncome * Balance.carTaxiCostsIncomeShare;
+  double get courierGross => monthlyIncome * Balance.carCourierGrossIncomeShare;
+  double get courierCosts => monthlyIncome * Balance.carCourierCostsIncomeShare;
+  double get sidejobInitiativeFactor =>
+      (skills[Skill.initiative] ?? 0.0) >= Balance.carSidejobInitiativeThreshold ? 1 + Balance.carSidejobInitiativeBonusShare : 1.0;
+  double get taxiNet => (taxiGross - taxiCosts) * sidejobInitiativeFactor;
+  double get courierNet => (courierGross - courierCosts) * sidejobInitiativeFactor;
 
   /// Стоимость владения активами (ремонт/налог жилья, ремонт аренды, авто).
   /// Бизнес тут не учитывается: его прибыль показывается уже после операционных расходов.
@@ -955,17 +1019,33 @@ class GameState {
 
   double get maxPti => Balance.maxPti;
 
-  /// Оценка банком заявки на кредит [amount] без изменения состояния.
+  /// Ежемесячные платежи по всем текущим долгам: проценты по потреб. долгу и ипотеке,
+  /// минимальный платёж по карте, МФО к возврату и платёж по кредиту банка.
+  /// Для правила §7: после нового кредита сумма платежей ≤ credit.maxPti (40%) дохода.
+  double get monthlyDebtService {
+    final consumer = consumerDebt * c.lendingRate / 100 / 12;
+    final mortgage = mortgageDebt * c.mortgageRate / 100 / 12;
+    final card = cardDebt > 0.01 ? math.max(1.0, cardDebt * Balance.cardMinPaymentShare) : 0.0;
+    final mfi = microLoan > 0.01 ? microLoan * (1 + Balance.mfiAprPct / 100 / 12) : 0.0;
+    return consumer + mortgage + card + mfi + bankPaymentMonthly;
+  }
+
   /// Оценка банком заявки на кредит [amount] на срок [termMonths] (по умолчанию
   /// credit.loanDefaultTermMonths). Возвращает ставку, аннуитетный платёж, полную
-  /// выплату, переплату и долю платежа в доходе; состояние игры не меняет.
+  /// выплату, переплату, долю платежа в доходе и нагрузку по всем долгам; состояние
+  /// игры не меняет. Отказ: DTI > maxDti или платежи по всем долгам после кредита
+  /// превышают credit.maxPti (40%) месячного дохода.
   LoanOffer evaluateLoan(double amount, {int termMonths = 0}) {
     final term = termMonths > 0 ? termMonths : Balance.loanDefaultTermMonths;
     final annualIncome = math.max(monthlyIncome * 12, 1.0);
     final dtiAfter = (creditDebt + amount) / annualIncome;
     final limit = maxDti;
-    LoanOffer make({required bool approved, required double rate, required String reason}) {
+    final serviceLimit = Balance.maxPti;
+    final serviceNow = monthlyDebtService;
+    LoanOffer make({required bool approved, required double rate, required String reason, double? serviceOverride}) {
       final pay = approved ? annuityPayment(amount, rate, term) : 0.0;
+      final serviceAfter = serviceOverride ??
+          (monthlyIncome > 0 ? (serviceNow + (approved ? pay : 0.0)) / monthlyIncome : 0.0);
       return LoanOffer(
         amount: amount,
         approved: approved,
@@ -978,6 +1058,8 @@ class GameState {
         totalPaid: pay * term,
         overpayment: pay * term - amount,
         paymentToIncome: monthlyIncome > 0 ? pay / monthlyIncome : 0,
+        debtServiceAfter: serviceAfter,
+        maxDebtService: serviceLimit,
       );
     }
 
@@ -1005,6 +1087,19 @@ class GameState {
     final skillDiscount = 1 - (creditSkillScore.clamp(0.0, 10.0) / 10) * Balance.skillRateDiscountMax;
     final raw = c.lendingRate * riskMult * skillDiscount * (expanded ? ratingRateFactor : 1.0);
     final rate = raw.clamp(c.lendingRate * Balance.rateFloorMult, c.lendingRate * Balance.rateCapMult).toDouble();
+    // Правило §7: платёж по всем долгам после кредита ≤ maxPti (40%) месячного дохода.
+    final pay = annuityPayment(amount, rate, term);
+    final serviceAfter = monthlyIncome > 0 ? (serviceNow + pay) / monthlyIncome : 0.0;
+    if (monthlyIncome > 0 && serviceNow + pay > Balance.maxPti * monthlyIncome + 1e-6) {
+      return make(
+        approved: false,
+        rate: 0,
+        reason: 'Банк отказал: платежи по всем долгам превысят ${(serviceLimit * 100).round()}% дохода '
+            '(после кредита ${(serviceAfter * 100).round()}% при платеже ${fmtUsd(pay)}/мес). '
+            'Уменьшите сумму или увеличьте срок.',
+        serviceOverride: serviceAfter,
+      );
+    }
     final high = dtiAfter > Balance.highLoadThreshold;
     return make(
       approved: true,
@@ -1029,19 +1124,26 @@ class GameState {
       return false;
     }
     _useAction();
+    _issueBankLoan(amount, offer);
+    _checkEnd();
+    return true;
+  }
+
+  /// Оформить кредит по одобренному предложению [offer] (без проверки действий —
+  /// вызывается из takeLoan, purchaseWithLoan и payWithBankLoan).
+  void _issueBankLoan(double amount, LoanOffer offer) {
     bankLoan = amount;
     bankRate = offer.rate;
     bankPayment = offer.monthlyPayment;
     bankMonthsLeft = offer.termMonths;
     cash += amount;
     totalBorrowed += amount;
-    log.add(GameLogEntry(month,
+    log.add(GameLogEntry(
+        month,
         'Кредит в банке: +${fmtUsd(amount)} под ${offer.rate.toStringAsFixed(1)}% на ${offer.termMonths} мес. '
         'Платёж ${fmtUsd(offer.monthlyPayment)}/мес, всего выплат ${fmtUsd(offer.totalPaid)} (переплата ${fmtUsd(offer.overpayment)}). '
-        'DTI ${(offer.dtiAfter * 100).round()}% из ${(offer.maxDti * 100).round()}%.',
+        'DTI ${(offer.dtiAfter * 100).round()}% из ${(offer.maxDti * 100).round()}%, платежи по долгам ${(offer.debtServiceAfter * 100).round()}% из ${(offer.maxDebtService * 100).round()}%.',
         'action'));
-    _checkEnd();
-    return true;
   }
 
   /// Закрыть кредит банка (полное погашение или конец графика).
@@ -1222,28 +1324,69 @@ class GameState {
     return true;
   }
 
-  /// Купить автомобиль (режим expanded): 1 действие, полная оплата наличными.
-  /// Актив индексируется с инфляцией, содержание — carOwnershipCostPct % в год;
-  /// открывает полис «Авто» и событие ДТП.
-  void buyCar() {
-    if (!_actionGuard() || hasCar) return;
-    if (!expanded) {
-      log.add(GameLogEntry(month, 'Автомобиль доступен только в режиме «Расширенные финансы».', 'info'));
-      return;
+  /// Купить автомобиль (v0.8, доступно в обоих режимах): 1 действие, полная оплата
+  /// наличными. Класс [cls] задаёт цену (×1.0/1.35/2.0) и амортизацию (8/10/15%/год);
+  /// содержание — 4% текущей стоимости в год; в expanded открывает полис «Авто» и ДТП.
+  bool buyCar([CarClass cls = CarClass.economy]) {
+    if (!_actionGuard()) return false;
+    if (hasCar) {
+      log.add(GameLogEntry(month, 'Автомобиль уже есть — второй не нужен.', 'info'));
+      return false;
     }
-    final price = carPrice;
+    final price = carPriceOf(cls);
     if (cash + 1e-9 < price) {
-      log.add(GameLogEntry(month, 'На автомобиль нужно ${fmtUsd(price)} наличными — не хватает ${fmtUsd(price - cash)}.', 'info'));
-      return;
+      log.add(GameLogEntry(month, 'На автомобиль «${cls.ruName}» нужно ${fmtUsd(price)} наличными — не хватает ${fmtUsd(price - cash)}.', 'info'));
+      return false;
     }
     _useAction();
     cash -= price;
     carValue = price;
+    carClass = cls;
+    carBrokenMonths = 0;
     goodDecisions++;
-    log.add(GameLogEntry(month,
-        'Куплен автомобиль за ${fmtUsd(price)}: содержание ${fmtUsd(carOwnershipCostMonthly)}/мес (${Balance.carOwnershipCostPct.round()}%/год). Доступны полис «Авто» и событие ДТП.', 'milestone'));
+    final expandedNote = expanded ? ' Доступны полис «Авто» и событие ДТП.' : '';
+    log.add(GameLogEntry(
+        month,
+        'Куплен автомобиль «${cls.ruName}» за ${fmtUsd(price)}: содержание ${fmtUsd(carOwnershipCostMonthly)}/мес (${Balance.carOwnershipCostPct.round()}%/год), '
+        'амортизация ${Balance.carDepreciationAnnualPct[cls.index].round()}%/год в реальном выражении.$expandedNote',
+        'milestone'));
     _checkEnd();
+    return true;
   }
+
+  /// Подработка на машине (v0.8): 1 действие. Такси: валовый 0.26 оклада −
+  /// топливо/износ 0.07 = 0.19; курьер: 0.21 − 0.04 = 0.17; Инициатива ≥ 5 → +20% к чистому.
+  /// Доход — разовый (после налогов), в пассив и цель свободы не входит.
+  double runCarJob({required bool taxi}) {
+    if (!_actionGuard()) return 0;
+    if (!hasCar) {
+      log.add(GameLogEntry(month, 'Для подработки на машине нужен автомобиль (вкладка «Рынок»).', 'info'));
+      return 0;
+    }
+    if (carBrokenMonths > 0) {
+      log.add(GameLogEntry(month, 'Автомобиль в ремонте: подработки недоступны ещё $carBrokenMonths мес.', 'info'));
+      return 0;
+    }
+    _useAction();
+    final gross = taxi ? taxiGross : courierGross;
+    final costs = taxi ? taxiCosts : courierCosts;
+    final base = (gross - costs).clamp(0.0, double.infinity).toDouble();
+    final bonus = sidejobInitiativeFactor;
+    final net = base * bonus;
+    final name = taxi ? 'Такси' : 'Курьер';
+    final bonusNote = bonus > 1.0001
+        ? '; Инициатива ${skills[Skill.initiative]!.toStringAsFixed(1)} ≥ ${Balance.carSidejobInitiativeThreshold.round()} → +${((bonus - 1) * 100).round()}% (${fmtUsd(net)})'
+        : '';
+    log.add(GameLogEntry(
+        month,
+        '$name (1 действие): валовый доход ${fmtUsd(gross)} − топливо/износ ${fmtUsd(costs)} = ${fmtUsd(base)}$bonusNote.',
+        'action'));
+    creditOneOff(net, kind: 'work', reason: taxi ? 'такси' : 'курьер', logEntry: false);
+    return net;
+  }
+
+  double runTaxi() => runCarJob(taxi: true);
+  double runCourier() => runCarJob(taxi: false);
 
   /// Временное снижение оклада (событие «Сокращение»): grossIncome × (1 − dropShare)
   /// на [months] получок; восстанавливается автоматически (_tickPayCut).
@@ -1432,6 +1575,50 @@ class GameState {
     _checkEnd();
   }
 
+  /// Мост капитала за месяц (v0.8): начало → реализованный поток + переоценка → конец.
+  /// [operating] — операционный поток получки (доход − расходы − проценты/страховки/подписки);
+  /// «прочие» = остаток реализованного потока (события, комиссии, спреды, возвраты долгов).
+  void _recordMonthBridge({
+    required double openWorth,
+    required double operating,
+    required double revalStocks,
+    required double revalGold,
+    required double revalHome,
+    required double revalRental,
+    required double revalCar,
+  }) {
+    final closeWorth = netWorth;
+    final reval = revalStocks + revalGold + revalHome + revalRental + revalCar;
+    final realized = (closeWorth - openWorth) - reval;
+    final windfalls = lastWindfallIncome + lastInsuranceCovered;
+    lastMonthOpenWorth = openWorth;
+    lastMonthCloseWorth = closeWorth;
+    lastMonthRevalStocks = revalStocks;
+    lastMonthRevalGold = revalGold;
+    lastMonthRevalHome = revalHome;
+    lastMonthRevalRental = revalRental;
+    lastMonthRevalCar = revalCar;
+    lastMonthRevaluation = reval;
+    lastMonthRealizedFlow = realized;
+    lastMonthOperatingFlow = operating;
+    lastMonthWindfallFlow = windfalls;
+    lastMonthOtherFlow = realized - operating - windfalls;
+    String sgn(double v) => '${v >= 0 ? '+' : '−'}${fmtUsd(v.abs())}';
+    final parts = <String>[
+      if (revalStocks.abs() >= 0.01) 'акции ${sgn(revalStocks)}',
+      if (revalGold.abs() >= 0.01) 'золото ${sgn(revalGold)}',
+      if (revalHome.abs() >= 0.01) 'жильё ${sgn(revalHome)}',
+      if (revalRental.abs() >= 0.01) 'аренда ${sgn(revalRental)}',
+      if (revalCar.abs() >= 0.01) 'авто ${sgn(revalCar)}',
+    ];
+    log.add(GameLogEntry(
+        month,
+        'Капитал за месяц: ${fmtUsd(openWorth)} → ${fmtUsd(closeWorth)} = поток ${sgn(realized)} '
+        '(операционный ${sgn(operating)}, разовые и страховые ${sgn(windfalls)}, прочие ${sgn(realized - operating - windfalls)}) '
+        '+ переоценка ${sgn(reval)}${parts.isEmpty ? '' : ' (${parts.join(', ')})'}.',
+        'info'));
+  }
+
   /// Месяц жизни: получка, инфляция, налоги, проценты, расходы, рынок, стресс.
   void _boardPayday() {
     if (expanded) {
@@ -1440,6 +1627,7 @@ class GameState {
     }
     month++;
     actionsLeft = Balance.actionsPerMonth;
+    final openWorth = netWorth; // капитал на начало месяца (мост отчёта v0.8)
     final ia = c.inflation;
     final inflMonth = math.pow(1 + ia / 100, 1 / 12).toDouble();
     cpi *= inflMonth;
@@ -1447,14 +1635,34 @@ class GameState {
     // Асимметричная инфляция: расходы 1.0·ia, аренда 0.8·ia, доход 0.7·ia с лагом 2 мес.
     baseExpenses *= math.pow(1 + ia * Balance.expensesIndexShare / 100, 1 / 12).toDouble();
     rentMonthly *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
-    if (ownsHome && homeValue > 0) homeValue *= inflMonth;
-    if (rentalValue > 0) rentalValue *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
-    if (carValue > 0) carValue *= inflMonth;
+    var revalHome = 0.0, revalRental = 0.0, revalCar = 0.0;
+    if (ownsHome && homeValue > 0) {
+      final before = homeValue;
+      homeValue *= inflMonth;
+      revalHome = homeValue - before;
+    }
+    if (rentalValue > 0) {
+      final before = rentalValue;
+      rentalValue *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
+      revalRental = rentalValue - before;
+    }
+    if (carValue > 0) {
+      final before = carValue;
+      // Номинал растёт с инфляцией, реальная стоимость падает на амортизацию класса (8/10/15%/год).
+      carValue *= inflMonth * carDepreciationMonthlyFactor;
+      revalCar = carValue - before;
+    }
+    if (carBrokenMonths > 0) carBrokenMonths--;
 
     // FX / золото: курс дрейфует на (ia − мировой якорь 2%).
     final fxMonth = math.pow((1 + ia / 100) / (1 + Balance.worldInflationAnchorPct / 100), 1 / 12).toDouble();
     fxIndex *= fxMonth;
-    if (gold > 0) gold *= fxMonth;
+    var revalGold = 0.0;
+    if (gold > 0) {
+      final before = gold;
+      gold *= fxMonth;
+      revalGold = gold - before;
+    }
 
     // Индексация дохода: 0.7 × ia, только после лага 2 месяца.
     if (month > Balance.incomeLagMonths && ia != 0) {
@@ -1491,10 +1699,13 @@ class GameState {
     }
     _tickDepositPromo();
     // Акции: дрейф μ = stockReturn (номинал), волатильность σ/√12.
+    var revalStocks = 0.0;
     if (stocks > 0) {
+      final before = stocks;
       final mu = c.stockReturn / 100 / 12;
       final sigma = (c.stockVolatility / 100) / math.sqrt(12);
       stocks = math.max(0, stocks * (1 + mu + sigma * _randn()));
+      revalStocks = stocks - before;
     }
 
     final pGross = depositMonthlyInterest + rentalMonthlyIncome + stockDividendMonthly + bizActual;
@@ -1565,6 +1776,15 @@ class GameState {
     _settleFriendLoan();
     _tickPayCut();
     _closeMonthFlows();
+    _recordMonthBridge(
+      openWorth: openWorth,
+      operating: incomeReceived + pNet - expenses - interest,
+      revalStocks: revalStocks,
+      revalGold: revalGold,
+      revalHome: revalHome,
+      revalRental: revalRental,
+      revalCar: revalCar,
+    );
     _checkEnd();
   }
 
@@ -1766,6 +1986,32 @@ class GameState {
     );
   }
 
+  /// Предпросмотр покупки автомобиля класса [cls] (1 действие, наличными или в кредит).
+  TradeQuote previewCarPurchase([CarClass cls = CarClass.economy]) {
+    final price = carPriceOf(cls);
+    String? reason = _tradeBlockBase();
+    if (reason == null && hasCar) reason = 'Автомобиль уже есть — второй не нужен.';
+    if (reason == null && cash + 1e-9 < price) {
+      reason = 'Не хватает наличных: нужно ${fmtUsd(price)}, есть ${fmtUsd(cash)}.';
+    }
+    return TradeQuote(
+      asset: 'car',
+      buy: true,
+      title: 'Купить автомобиль «${cls.ruName}»',
+      amount: price,
+      steps: 0,
+      carClass: cls,
+      canApply: reason == null,
+      blockReason: reason,
+      cashBefore: cash,
+      cashAfter: cash - price,
+      assetBefore: carValue,
+      assetAfter: price,
+      fee: 0.0,
+      gain: 0.0,
+    );
+  }
+
   /// Подтвердить и применить сделку ровно один раз. Повторное подтверждение
   /// того же [TradeQuote] или устаревшее предложение отклоняется без изменения
   /// состояния (возвращает false); при отказе причина пишется в журнал.
@@ -1789,6 +2035,8 @@ class GameState {
       case 'business':
         if (q.businessKind == null) return false;
         fresh = previewBusinessPurchase(q.businessKind!);
+      case 'car':
+        fresh = previewCarPurchase(q.carClass ?? CarClass.economy);
       default:
         return false;
     }
@@ -1817,10 +2065,160 @@ class GameState {
         }
       case 'business':
         if (!buyBusiness(q.businessKind!)) return false;
+      case 'car':
+        if (!buyCar(q.carClass ?? CarClass.economy)) return false;
     }
     if (log.length == logBefore) return false;
     q.applied = true;
     return true;
+  }
+
+  /// Покупка в кредит одной транзакцией (v0.8, §7): кредит банка на [loanAmount] +
+  /// покупка по предложению [quote] (акции, золото, бизнес, авто). Требует 2 действия
+  /// (кредит + покупка), без действующего кредита банка и одобрения банка по DTI и
+  /// правилу «платежи по всем долгам ≤ 40% дохода». При любой ошибке откатываются
+  /// оба изменения (кредит и покупка не проводятся).
+  bool purchaseWithLoan({required TradeQuote quote, required double loanAmount, int termMonths = 0}) {
+    if (quote.applied || !quote.buy) return false;
+    if (finished || boardCard != null) return false;
+    if (bankLoan > 0.01) {
+      log.add(GameLogEntry(month, 'Покупка в кредит не проведена: уже есть действующий кредит банка.', 'info'));
+      return false;
+    }
+    if (actionsLeft < 2) {
+      log.add(GameLogEntry(month, 'Покупка в кредит не проведена: нужно 2 действия (кредит и покупка), осталось $actionsLeft.', 'info'));
+      return false;
+    }
+    final need = math.max(0.0, quote.amount - cash);
+    if (loanAmount + 1e-6 < need) {
+      log.add(GameLogEntry(
+          month,
+          'Покупка не проведена: кредита ${fmtUsd(loanAmount)} не хватает (нужно ещё ${fmtUsd(need - loanAmount)}). '
+          'Можно уменьшить сумму, продать активы или отказаться.',
+          'info'));
+      return false;
+    }
+    final offer = evaluateLoan(loanAmount, termMonths: termMonths);
+    if (!offer.approved) {
+      log.add(GameLogEntry(month, 'Покупка не проведена: ${offer.reason}', 'info'));
+      return false;
+    }
+    // Снимок состояния для отката обеих операций при любой ошибке.
+    final cash0 = cash;
+    final stocks0 = stocks, gold0 = gold, carValue0 = carValue, carClass0 = carClass, carBroken0 = carBrokenMonths;
+    final businesses0 = List<BusinessAsset>.of(businesses);
+    final bankLoan0 = bankLoan, bankRate0 = bankRate, bankPayment0 = bankPayment;
+    final bankMonths0 = bankMonthsLeft, borrowed0 = totalBorrowed, actions0 = actionsLeft;
+    final good0 = goodDecisions, logLen0 = log.length;
+    final finished0 = finished, freedom0 = freedom, bankrupt0 = bankrupt, finishReason0 = finishReason;
+    void rollback() {
+      cash = cash0;
+      stocks = stocks0;
+      gold = gold0;
+      carValue = carValue0;
+      carClass = carClass0;
+      carBrokenMonths = carBroken0;
+      businesses
+        ..clear()
+        ..addAll(businesses0);
+      bankLoan = bankLoan0;
+      bankRate = bankRate0;
+      bankPayment = bankPayment0;
+      bankMonthsLeft = bankMonths0;
+      totalBorrowed = borrowed0;
+      actionsLeft = actions0;
+      goodDecisions = good0;
+      while (log.length > logLen0) {
+        log.removeLast();
+      }
+      finished = finished0;
+      freedom = freedom0;
+      bankrupt = bankrupt0;
+      finishReason = finishReason0;
+    }
+
+    try {
+      _useAction(); // кредит
+      _issueBankLoan(loanAmount, offer);
+      final TradeQuote fresh;
+      switch (quote.asset) {
+        case 'stocks':
+          fresh = previewStockTrade(buy: true, steps: quote.steps);
+        case 'gold':
+          fresh = previewGoldTrade(buy: true, steps: quote.steps);
+        case 'business':
+          if (quote.businessKind == null) {
+            rollback();
+            return false;
+          }
+          fresh = previewBusinessPurchase(quote.businessKind!);
+        case 'car':
+          fresh = previewCarPurchase(quote.carClass ?? CarClass.economy);
+        default:
+          rollback();
+          return false;
+      }
+      if (!fresh.canApply || (fresh.amount - quote.amount).abs() > 0.01 || !confirmTrade(fresh)) {
+        final why = fresh.blockReason ?? 'условия изменились';
+        rollback();
+        log.add(GameLogEntry(month, 'Покупка не проведена: $why. Кредит и покупка отменены.', 'info'));
+        return false;
+      }
+      quote.applied = true;
+      _checkEnd();
+      return true;
+    } catch (_) {
+      rollback();
+      log.add(GameLogEntry(month, 'Покупка не проведена: ошибка транзакции — кредит и покупка отменены.', 'info'));
+      return false;
+    }
+  }
+
+  /// Оплатить счёт [amount] кредитом банка на недостающую сумму (v0.8, для событий):
+  /// при нехватке наличных оформляется кредит на shortfall (если банк одобрил), затем
+  /// счёт сразу оплачивается наличными. При ошибке — откат обоих шагов. Действие не
+  /// тратится (как и другие варианты оплаты в событиях).
+  bool payWithBankLoan(double amount, {int termMonths = 0, String? reason}) {
+    if (amount <= 0.01) return true;
+    if (cash + 1e-6 >= amount) return payFromCash(amount, reason: reason);
+    final shortfall = amount - cash;
+    if (bankLoan > 0.01) {
+      log.add(GameLogEntry(month, 'Оплата кредитом банка не проведена: уже есть действующий кредит банка.', 'info'));
+      return false;
+    }
+    final offer = evaluateLoan(shortfall, termMonths: termMonths);
+    if (!offer.approved) {
+      log.add(GameLogEntry(month, 'Оплата кредитом банка не проведена: ${offer.reason}', 'info'));
+      return false;
+    }
+    final cash0 = cash;
+    final bankLoan0 = bankLoan, bankRate0 = bankRate, bankPayment0 = bankPayment, bankMonths0 = bankMonthsLeft, borrowed0 = totalBorrowed;
+    final logLen0 = log.length;
+    void rollback() {
+      cash = cash0;
+      bankLoan = bankLoan0;
+      bankRate = bankRate0;
+      bankPayment = bankPayment0;
+      bankMonthsLeft = bankMonths0;
+      totalBorrowed = borrowed0;
+      while (log.length > logLen0) {
+        log.removeLast();
+      }
+    }
+
+    try {
+      _issueBankLoan(shortfall, offer);
+      if (!payFromCash(amount, reason: reason ?? 'оплата счёта кредитом банка')) {
+        rollback();
+        log.add(GameLogEntry(month, 'Оплата кредитом банка не проведена: не хватает наличных.', 'info'));
+        return false;
+      }
+      return true;
+    } catch (_) {
+      rollback();
+      log.add(GameLogEntry(month, 'Оплата кредитом банка не проведена: ошибка транзакции.', 'info'));
+      return false;
+    }
   }
 
   /// Погасить потребительский долг и/или кредит банка (сначала более дорогой).
@@ -2254,6 +2652,7 @@ class GameState {
   void _boardPaydayExpanded() {
     month++;
     actionsLeft = Balance.actionsPerMonth;
+    final openWorth = netWorth; // капитал на начало месяца (мост отчёта v0.8)
     final ia = c.inflation;
     final inflMonth = math.pow(1 + ia / 100, 1 / 12).toDouble();
     cpi *= inflMonth;
@@ -2261,14 +2660,34 @@ class GameState {
     // Асимметричная инфляция: расходы 1.0·ia, аренда 0.8·ia, доход 0.7·ia с лагом 2 мес.
     baseExpenses *= math.pow(1 + ia * Balance.expensesIndexShare / 100, 1 / 12).toDouble();
     rentMonthly *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
-    if (ownsHome && homeValue > 0) homeValue *= inflMonth;
-    if (rentalValue > 0) rentalValue *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
-    if (carValue > 0) carValue *= inflMonth;
+    var revalHome = 0.0, revalRental = 0.0, revalCar = 0.0;
+    if (ownsHome && homeValue > 0) {
+      final before = homeValue;
+      homeValue *= inflMonth;
+      revalHome = homeValue - before;
+    }
+    if (rentalValue > 0) {
+      final before = rentalValue;
+      rentalValue *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
+      revalRental = rentalValue - before;
+    }
+    if (carValue > 0) {
+      final before = carValue;
+      // Номинал растёт с инфляцией, реальная стоимость падает на амортизацию класса (8/10/15%/год).
+      carValue *= inflMonth * carDepreciationMonthlyFactor;
+      revalCar = carValue - before;
+    }
+    if (carBrokenMonths > 0) carBrokenMonths--;
 
     // FX / золото.
     final fxMonth = math.pow((1 + ia / 100) / (1 + Balance.worldInflationAnchorPct / 100), 1 / 12).toDouble();
     fxIndex *= fxMonth;
-    if (gold > 0) gold *= fxMonth;
+    var revalGold = 0.0;
+    if (gold > 0) {
+      final before = gold;
+      gold *= fxMonth;
+      revalGold = gold - before;
+    }
 
     // Индексация дохода 0.7 × ia с лагом 2 месяца.
     if (month > Balance.incomeLagMonths && ia != 0) {
@@ -2302,10 +2721,13 @@ class GameState {
       totalInterestEarned += depInterest;
     }
     _tickDepositPromo();
+    var revalStocks = 0.0;
     if (stocks > 0) {
+      final before = stocks;
       final mu = c.stockReturn / 100 / 12;
       final sigma = (c.stockVolatility / 100) / math.sqrt(12);
       stocks = math.max(0, stocks * (1 + mu + sigma * _randn()));
+      revalStocks = stocks - before;
     }
 
     // Оклад и чистый пассив поступают на счёт (пассив — с фактической прибылью бизнесов).
@@ -2491,6 +2913,15 @@ class GameState {
         'проценты ${fmtUsd(totalInterest)}, платежи по займам ${fmtUsd(debtPaid)}, автопереводы ${fmtUsd(lastAutoTransfers)}. '
         'Рейтинг ${creditRating.round()}/100, стресс ${stress.round()}/100.$missedNote',
         'income'));
+    _recordMonthBridge(
+      openWorth: openWorth,
+      operating: incomeReceived - charged - totalInterest,
+      revalStocks: revalStocks,
+      revalGold: revalGold,
+      revalHome: revalHome,
+      revalRental: revalRental,
+      revalCar: revalCar,
+    );
     _checkEnd();
   }
 

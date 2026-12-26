@@ -270,6 +270,32 @@ class ReportTab extends StatelessWidget {
               '(${fmtSignedMoney(sym, g.cash - g.lastCashAfterPayday)} — события, сделки, покупки и продажи активов).',
               style: kText(9.5, weight: FontWeight.w700, color: const Color(0xFF6B5C3E), height: 1.4),
             ),
+            const SizedBox(height: 6),
+            Container(height: 1, color: InkColors.ink.withValues(alpha: 0.25)),
+            const SizedBox(height: 5),
+            Text('МОСТ КАПИТАЛА ЗА МЕСЯЦ', style: rText(9.5, ls: 1.2)),
+            const SizedBox(height: 3),
+            _kv('Капитал на начало', fmtMoney(sym, g.lastMonthOpenWorth)),
+            _kv('+ Поток операционный', fmtSignedMoney(sym, g.lastMonthOperatingFlow)),
+            _kv('+ Разовые и страховые', fmtSignedMoney(sym, g.lastMonthWindfallFlow)),
+            _kv('+ Прочие операции', fmtSignedMoney(sym, g.lastMonthOtherFlow)),
+            _kv('= Реализованный поток', fmtSignedMoney(sym, g.lastMonthRealizedFlow), bold: true),
+            _kv('+ Переоценка активов', fmtSignedMoney(sym, g.lastMonthRevaluation)),
+            if (g.lastMonthRevalStocks.abs() + g.lastMonthRevalGold.abs() + g.lastMonthRevalHome.abs() + g.lastMonthRevalRental.abs() + g.lastMonthRevalCar.abs() > 0.01)
+              Padding(
+                padding: const EdgeInsets.only(left: 8, bottom: 2),
+                child: Text(
+                  'акции ${fmtSignedMoney(sym, g.lastMonthRevalStocks)} · золото ${fmtSignedMoney(sym, g.lastMonthRevalGold)} · '
+                  'жильё ${fmtSignedMoney(sym, g.lastMonthRevalHome)} · аренда ${fmtSignedMoney(sym, g.lastMonthRevalRental)} · авто ${fmtSignedMoney(sym, g.lastMonthRevalCar)}',
+                  style: kText(8.5, weight: FontWeight.w700, color: const Color(0xFF6B5C3E), height: 1.35),
+                ),
+              ),
+            _kv('Капитал на конец', fmtMoney(sym, g.lastMonthCloseWorth), bold: true),
+            const SizedBox(height: 3),
+            Text(
+              'Начало + поток + переоценка = конец. Покупки и продажи активов — обмен «наличные ↔ актив» без изменения капитала (комиссии и спреды — в прочих операциях).',
+              style: kText(8.5, weight: FontWeight.w700, color: const Color(0xFF6B5C3E), height: 1.35),
+            ),
           ],
           const SizedBox(height: 6),
           Text(

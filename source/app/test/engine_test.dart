@@ -171,13 +171,18 @@ void main() {
     expect(g.homeOwnershipCostMonthly, closeTo(price * 0.012 / 12, 0.01));
     expect(g.monthlyExpenses, closeTo(g.baseExpenses + g.homeOwnershipCostMonthly, 0.01));
 
-    // Ипотека не блокирует кредит: DTI считается только по потреб. долгу и кредитам банка.
+    // Ипотека не входит в DTI (он по потреб. долгу и кредитам банка), но её платёж
+    // учитывается в правиле §7 «платежи по всем долгам после кредита ≤ 40% дохода»:
+    // при ипотеке ~37% дохода крупный новый кредит отклоняется по нагрузке платежей.
     final offer = g.evaluateLoan(g.monthlyIncome * 2);
-    expect(offer.approved, isTrue);
     expect(offer.dtiAfter, closeTo(7800 / 46800, 0.001));
-    expect(g.totalDebt, greaterThan(268000));
-    expect(g.takeLoan(g.monthlyIncome * 2), isTrue);
-    expect(g.bankLoan, closeTo(7800, 0.01));
+    expect(offer.dtiAfter, lessThanOrEqualTo(offer.maxDti), reason: 'по DTI кредит проходит');
+    expect(offer.approved, isFalse, reason: 'платежи по всем долгам превысят 40% дохода');
+    expect(offer.reason, contains('платежи по всем долгам превысят'));
+    expect(offer.debtServiceAfter, greaterThan(offer.maxDebtService));
+    expect(g.takeLoan(g.monthlyIncome * 2), isFalse);
+    expect(g.bankLoan, 0);
+    expect(g.monthlyDebtService, greaterThan(0), reason: 'платёж по ипотеке входит в обслуживание долга');
 
     // В России ипотека при старте не проходит PTI > 40%.
     final rus = newGame(byIso('RUS'), seed: 2);

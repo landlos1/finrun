@@ -59,6 +59,29 @@ List<EventChoice> _billChoices(
       result: '$payLabel: оплачено ${fmtUsd(amount)} с продажей части активов.',
     ));
   }
+  // Кредит банка на недостающую сумму (v0.8, §7): вариант в том же окне события.
+  // Показывается, только если наличных не хватает, банк доступен, действующего
+  // кредита нет и банк одобряет сумму по DTI и правилу «платежи ≤ 40% дохода».
+  if (g.cash + 1e-6 < amount && g.bankAvailable && g.bankLoan <= 0.01) {
+    final shortfall = amount - math.max(0.0, g.cash);
+    final offer = g.evaluateLoan(shortfall, termMonths: Balance.loanDefaultTermMonths);
+    if (offer.approved) {
+      out.add(EventChoice(
+        'Взять кредит банка и оплатить (${fmtUsd(shortfall)} на ${offer.termMonths} мес.)',
+        (g2) {
+          if (g2.payWithBankLoan(amount, termMonths: offer.termMonths, reason: reason)) {
+            onPaid(g2);
+          } else {
+            g2.badDecisions++;
+          }
+        },
+        hint: 'Кредит банка ${fmtUsd(shortfall)} под ${offer.rate.toStringAsFixed(1)}%: платёж ${fmtUsd(offer.monthlyPayment)}/мес, '
+            'всего ${fmtUsd(offer.totalPaid)} (переплата ${fmtUsd(offer.overpayment)}); наличные ${fmtUsd(math.max(0.0, g.cash))} + кредит → счёт оплачен · '
+            'DTI ${(offer.dtiAfter * 100).round()}%, платежи по долгам ${(offer.debtServiceAfter * 100).round()}% из ${(offer.maxDebtService * 100).round()}% дохода · без траты действия',
+        result: '$payLabel: счёт оплачен кредитом банка на ${fmtUsd(shortfall)} (${offer.termMonths} мес.) и наличными.',
+      ));
+    }
+  }
   out.add(EventChoice(
     'Оформить рассрочку (+${(installmentPct * 100).round()}%)',
     (g2) {

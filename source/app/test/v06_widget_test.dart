@@ -82,19 +82,24 @@ void main() {
     expect(find.text('шагов: 5'), findsOneWidget, reason: 'ползунок возвращается к максимуму');
   });
 
-  testWidgets('кредит: сумма, срок 6/12/24, платёж, переплата, блокировка с причиной и выдача', (tester) async {
+  testWidgets('кредит: сумма, срок 3/6/12, платёж, переплата, правило ≤40% дохода, блокировка и выдача', (tester) async {
     final g = newGame(byIso('USA'), seed: 1);
     final sym = g.c.symbol;
     await pumpHost(tester, g, openLabel: 'OPEN_LOAN', open: (ctx, g) => showLoanDialog(ctx, g));
 
     expect(find.text('КРЕДИТ БАНКА'), findsOneWidget);
     expect(find.byType(Slider), findsOneWidget);
+    expect(find.text('3 мес.'), findsOneWidget);
+    expect(find.text('6 мес.'), findsOneWidget);
+    expect(find.text('12 мес.'), findsOneWidget);
+    expect(find.text('24 мес.'), findsNothing, reason: 'сроки кредита по §7: 3/6/12 мес.');
     expect(find.byKey(const ValueKey('loan_minus')), findsOneWidget);
     expect(find.byKey(const ValueKey('loan_plus')), findsOneWidget);
     expect(find.textContaining('DTI сейчас:'), findsOneWidget);
     expect(find.textContaining('Платёж в месяц'), findsOneWidget);
     expect(find.textContaining('Переплата'), findsOneWidget);
     expect(find.textContaining('Всего выплат'), findsOneWidget);
+    expect(find.textContaining('Платежи по всем долгам'), findsWidgets);
 
     // Стартовая сумма: 25% оклада × 8 шагов = 2 оклада; срок по умолчанию 12 мес.
     final step = (g.monthlyIncome * 0.25).roundToDouble();
@@ -115,22 +120,27 @@ void main() {
     await tester.pump();
     expect(find.text('+${fmtMoney(sym, step * 8)}'), findsOneWidget);
 
-    // Срок 24 мес.: платёж меньше, переплата больше.
-    await tester.tap(find.text('24 мес.'));
-    await tester.pump();
-    final offer24 = g.evaluateLoan(step * 8, termMonths: 24);
-    expect(offer24.monthlyPayment, lessThan(offer12.monthlyPayment));
-    expect(offer24.overpayment, greaterThan(offer12.overpayment));
-    expect(find.text(fmtMoney(sym, offer24.monthlyPayment)), findsOneWidget);
-    expect(find.text(fmtMoney(sym, offer24.overpayment)), findsOneWidget);
-    expect(find.byType(Slider), findsOneWidget, reason: 'смена срока не сбрасывает выбор суммы');
-
-    // Срок 6 мес.: платёж больше, переплата меньше.
+    // Срок 6 мес.: платёж больше, переплата меньше (одобрено).
     await tester.tap(find.text('6 мес.'));
     await tester.pump();
     final offer6 = g.evaluateLoan(step * 8, termMonths: 6);
+    expect(offer6.approved, isTrue);
     expect(offer6.monthlyPayment, greaterThan(offer12.monthlyPayment));
+    expect(offer6.overpayment, lessThan(offer12.overpayment));
     expect(find.text(fmtMoney(sym, offer6.monthlyPayment)), findsOneWidget);
+    expect(find.byType(Slider), findsOneWidget, reason: 'смена срока не сбрасывает выбор суммы');
+
+    // Срок 3 мес. при сумме 2 оклада: платёж превышает 40% дохода — отказ банка и неактивная кнопка.
+    await tester.tap(find.text('3 мес.'));
+    await tester.pump();
+    final offer3 = g.evaluateLoan(step * 8, termMonths: 3);
+    expect(offer3.approved, isFalse);
+    expect(offer3.reason, contains('платежи по всем долгам превысят'));
+    expect(find.textContaining('платежи по всем долгам превысят'), findsOneWidget);
+    expect(tester.widget<HardButton>(find.byType(HardButton)).onPressed, isNull);
+    await tester.tap(find.byType(HardButton), warnIfMissed: false);
+    await tester.pump();
+    expect(g.bankLoan, 0);
 
     // Ползунок влево до 0: кнопка выдачи заблокирована, причина показана.
     await tester.drag(find.byType(Slider), const Offset(-700, 0));
@@ -143,16 +153,17 @@ void main() {
     expect(g.bankLoan, 0, reason: 'заблокированная кнопка не выдаёт кредит');
     expect(g.actionsLeft, Balance.actionsPerMonth);
 
-    // Возвращаем сумму кнопкой «+» и берём на 24 мес.
+    // Возвращаем сумму кнопкой «+» ×3 (3 × 25% оклада) и берём на 12 мес.
     for (var i = 0; i < 3; i++) {
       await tester.tap(find.byKey(const ValueKey('loan_plus')));
       await tester.pump();
     }
-    await tester.tap(find.text('24 мес.'));
+    await tester.tap(find.text('12 мес.'));
     await tester.pump();
     final chosen = step * 3;
     expect(find.text('+${fmtMoney(sym, chosen)}'), findsOneWidget);
-    final finalOffer = g.evaluateLoan(chosen, termMonths: 24);
+    final finalOffer = g.evaluateLoan(chosen, termMonths: 12);
+    expect(finalOffer.approved, isTrue);
     final btn = tester.widget<HardButton>(find.byType(HardButton));
     expect(btn.onPressed, isNotNull);
     expect(btn.label, 'ВЗЯТЬ ${fmtMoney(sym, chosen)}');
@@ -162,12 +173,13 @@ void main() {
 
     expect(find.text('КРЕДИТ БАНКА'), findsNothing, reason: 'после выдачи диалог закрыт');
     expect(g.bankLoan, closeTo(chosen, 0.01));
-    expect(g.bankMonthsLeft, 24);
+    expect(g.bankMonthsLeft, 12);
     expect(g.bankPayment, closeTo(finalOffer.monthlyPayment, 0.01));
     expect(g.cash, closeTo(cash0 + chosen, 0.01));
     expect(g.actionsLeft, Balance.actionsPerMonth - 1);
     expect(g.log.last.text, contains('Кредит в банке'));
-    expect(g.log.last.text, contains('24 мес'));
+    expect(g.log.last.text, contains('12 мес'));
+    expect(g.log.last.text, contains('платежи по долгам'));
   });
 
   testWidgets('кредит: действующий кредит и конец действий блокируют выдачу с понятной причиной', (tester) async {
@@ -357,24 +369,62 @@ void main() {
     expect(g.log.last.text, contains('Куплен бизнес «Вендинговые автоматы»'));
     expect(g.log.last.text, contains('после операционных расходов, до личных налогов'));
 
-    // После покупки вендинга денег на цифровой продукт не хватает (1.6 оклада = 6240 > остаток 60000 − 3120).
+    // После покупки вендинга наличных мало (1000), но есть банк и 2 действия:
+    // вместо «КУПИТЬ» карточки предлагают «В КРЕДИТ» (встроенный блок §7).
     g.cash = 1000;
+    g.actionsLeft = 2;
     await tester.tap(find.text('ЗАКРЫТЬ'));
     await tester.pumpAndSettle();
     await pumpHost(tester, g, openLabel: 'OPEN_BIZ2', open: (ctx, g) => showBusinessCatalogDialog(ctx, g));
-    final buttons = tester.widgetList<MiniButton>(find.widgetWithText(MiniButton, 'КУПИТЬ'));
-    expect(buttons.length, 6, reason: 'уже купленный вендинг показывает «ЕЩЁ»');
-    for (final b in buttons) {
-      expect(b.onPressed, isNull, reason: 'наличных не хватает — кнопки заблокированы');
+    final creditButtons = tester.widgetList<MiniButton>(find.widgetWithText(MiniButton, 'В КРЕДИТ')).toList();
+    expect(creditButtons.length, 7, reason: '6 новых видов + «ещё» на вендинге — всё можно купить в кредит');
+    for (final b in creditButtons) {
+      expect(b.onPressed, isNotNull);
     }
-    // «ЕЩЁ» на вендинге тоже заблокирована (нет денег) и не покупает.
+    // Нажимаем «В КРЕДИТ» на вендинге (первая карточка) — открывается встроенный блок кредита
+    // с предзаполненной минимальной недостающей суммой (цена 3120 − 1000 = 2120 → 3 шага по 975 = 2925).
+    await tester.tap(find.widgetWithText(MiniButton, 'В КРЕДИТ').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('КРЕДИТ БАНКА · БИЗНЕС «ВЕНДИНГОВЫЕ АВТОМАТЫ»'), findsOneWidget);
+    expect(find.byKey(const ValueKey('credit_minus')), findsOneWidget);
+    expect(find.byKey(const ValueKey('credit_plus')), findsOneWidget);
+    final shortfall = g.businessPriceOf(BusinessKind.vending) - 1000;
+    final step = (g.monthlyIncome * 0.25).roundToDouble();
+    final steps = (shortfall / step - 1e-9).ceil();
+    expect(find.text(fmtMoney(sym, steps * step)), findsWidgets, reason: 'минимальная недостающая сумма округлена вверх до шага');
+    expect(find.textContaining('Кредит и покупка одной транзакцией'), findsOneWidget);
+    // Подтверждаем: кредит + покупка одной транзакцией (2 действия), диалог закрывается.
+    final buyBtn = find.widgetWithText(HardButton, 'ВЗЯТЬ КРЕДИТ И КУПИТЬ');
+    expect(buyBtn, findsOneWidget);
+    expect(tester.widget<HardButton>(buyBtn).onPressed, isNotNull);
+    await tester.tap(buyBtn);
+    await tester.pumpAndSettle();
+    expect(g.businesses.length, 2, reason: 'куплен второй бизнес — вендинг в кредит');
+    expect(g.bankLoan, closeTo(steps * step, 0.01));
+    expect(g.bankMonthsLeft, Balance.loanDefaultTermMonths);
+    expect(g.actionsLeft, 0, reason: 'кредит + покупка = 2 действия');
+    expect(g.cash, closeTo(1000 + steps * step - g.businessPriceOf(BusinessKind.vending), 0.01));
+    expect(g.log.any((e) => e.text.contains('Куплен бизнес «Вендинговые автоматы»')), isTrue);
+    expect(find.text('БИЗНЕСЫ'), findsNothing, reason: 'после покупки в кредит диалог закрыт');
+
+    // Без действий кнопки снова заблокированы и не тратят деньги.
+    g.cash = 1000;
+    g.actionsLeft = 0;
+    g.bankLoan = 0;
+    g.bankMonthsLeft = 0;
+    g.bankPayment = 0;
+    await pumpHost(tester, g, openLabel: 'OPEN_BIZ3', open: (ctx, g) => showBusinessCatalogDialog(ctx, g));
+    final disabledBuy = tester.widgetList<MiniButton>(find.widgetWithText(MiniButton, 'КУПИТЬ'));
+    expect(disabledBuy.length, 6);
+    for (final b in disabledBuy) {
+      expect(b.onPressed, isNull, reason: 'нет действий — кнопки заблокированы');
+    }
     final again = tester.widgetList<MiniButton>(find.widgetWithText(MiniButton, 'ЕЩЁ')).toList();
     expect(again.length, 1);
     expect(again.single.onPressed, isNull);
     await tester.tap(find.widgetWithText(MiniButton, 'ЕЩЁ'));
     await tester.pump();
-    expect(g.businesses.length, 1);
-    expect(g.actionsLeft, 1, reason: 'заблокированная кнопка не тратит действие');
+    expect(g.businesses.length, 2);
     expect(g.cash, 1000);
   });
 }

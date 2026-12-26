@@ -1,8 +1,8 @@
 {
   "meta": {
-    "version": "0.7",
+    "version": "0.8",
     "updatedAt": "2026-12-26",
-    "note": "Единый источник констант «ФинБег» (v0.7). Правка здесь → node tools/gen-balance.mjs [--check] → app/lib/data/balance_data.dart + docs/balance.js. Секция units фиксирует единицы каждой константы (генератор проверяет полноту); skills.check* — формула проверки навыка; events.cardWeights — явные веса карточек; business — 7 видов бизнеса; credit — аннуитет 6/12/24; expansion — режим «Расширенные финансы»."
+    "note": "Единый источник констант «ФинБег» (v0.8). Правка здесь → node tools/gen-balance.mjs [--check] → app/lib/data/balance_data.dart + docs/balance.js. units фиксирует единицы каждой константы (полнота проверяется генератором); skills.check* — формула проверки навыка; events.cardWeights — явные веса карточек; car — классы авто, амортизация 8/10/15%%/год, такси 0.26/0.07 и курьер 0.21/0.04; credit — аннуитет и сроки 3/6/12; business — 7 видов бизнеса; expansion — «Расширенные финансы»."
   },
   "units": {
     "legend": {
@@ -49,6 +49,17 @@
       "business.rampMonths": "months",
       "business.skillBonusPct": "monthly_pct",
       "business.skillIndex": "index",
+      "car.accidentIncomeShare": "income_share",
+      "car.classPriceMult": "multiplier",
+      "car.courierCostsIncomeShare": "income_share",
+      "car.courierGrossIncomeShare": "income_share",
+      "car.depreciationAnnualPct": "annual_pct",
+      "car.ownershipCostPct": "annual_pct",
+      "car.priceIncomeMult": "income_multiple",
+      "car.sidejobInitiativeBonusShare": "share",
+      "car.sidejobInitiativeThreshold": "count",
+      "car.taxiCostsIncomeShare": "income_share",
+      "car.taxiGrossIncomeShare": "income_share",
       "credit.bankruptcyDebtToIncome": "multiplier",
       "credit.bankruptcyOverdueMonths": "months",
       "credit.dtiRiskFree": "share",
@@ -64,9 +75,6 @@
       "credit.rateFloorMult": "multiplier",
       "credit.rateRiskMultPerDti": "multiplier",
       "credit.skillRateDiscountMax": "share",
-      "events.carAccidentIncomeShare": "income_share",
-      "events.carOwnershipCostPct": "annual_pct",
-      "events.carPriceIncomeMult": "income_multiple",
       "events.cardWeights": "weight",
       "events.cooldown": "count",
       "events.depositFeeShare": "share",
@@ -233,9 +241,9 @@
       6
     ],
     "loanTermOptionsMonths": [
+      3,
       6,
-      12,
-      24
+      12
     ],
     "loanDefaultTermMonths": 12
   },
@@ -416,9 +424,6 @@
     "scamLossShare": 0.15,
     "friendLoanShare": 0.1,
     "friendReturnNetwork": 4.5,
-    "carPriceIncomeMult": 2,
-    "carOwnershipCostPct": 4,
-    "carAccidentIncomeShare": 0.6,
     "depositPromoBonusPct": 1.5,
     "depositPromoMonths": 3,
     "depositFeeShare": 0.01,
@@ -490,6 +495,27 @@
       "x_life": 8,
       "x_policy_review": 8
     }
+  },
+  "car": {
+    "priceIncomeMult": 2,
+    "classPriceMult": [
+      1.0,
+      1.35,
+      2.0
+    ],
+    "depreciationAnnualPct": [
+      8,
+      10,
+      15
+    ],
+    "ownershipCostPct": 4,
+    "accidentIncomeShare": 0.6,
+    "taxiGrossIncomeShare": 0.26,
+    "taxiCostsIncomeShare": 0.07,
+    "courierGrossIncomeShare": 0.21,
+    "courierCostsIncomeShare": 0.04,
+    "sidejobInitiativeThreshold": 5.0,
+    "sidejobInitiativeBonusShare": 0.2
   },
   "expansion": {
     "rulesetVersion": 3,

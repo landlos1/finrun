@@ -743,8 +743,9 @@ void main() {
       expect(g.bankMonthsLeft, 6, reason: 'при просрочке срок не уменьшается');
       expect(g.bankLoan, greaterThan(loan0), reason: 'непогашенные проценты капитализируются');
       expect(g.overdueMonths, 1);
-      expect(g.log.last.text, contains('ПРОСРОЧКА'));
-      expect(g.log.last.text, contains('bank'));
+      final paydayLog = g.log.lastWhere((e) => e.text.startsWith('Получка'));
+      expect(paydayLog.text, contains('ПРОСРОЧКА'));
+      expect(paydayLog.text, contains('bank'), reason: 'просрочен именно платёж по кредиту банка');
       expect(g.cash, greaterThanOrEqualTo(0));
       expect(g.finished, isFalse);
 

@@ -145,9 +145,6 @@ const map = [
   ['scamLossShare', 'double', raw.events.scamLossShare],
   ['friendLoanShare', 'double', raw.events.friendLoanShare],
   ['friendReturnNetwork', 'double', raw.events.friendReturnNetwork],
-  ['carPriceIncomeMult', 'double', raw.events.carPriceIncomeMult],
-  ['carOwnershipCostPct', 'double', raw.events.carOwnershipCostPct],
-  ['carAccidentIncomeShare', 'double', raw.events.carAccidentIncomeShare],
   ['depositPromoBonusPct', 'double', raw.events.depositPromoBonusPct],
   ['depositPromoMonths', 'int', raw.events.depositPromoMonths],
   ['depositFeeShare', 'double', raw.events.depositFeeShare],
@@ -163,6 +160,19 @@ const map = [
   ['stockDropMaxPct', 'double', raw.events.stockDropMaxPct],
   // v0.7: явные веса карточек внутри категории (id → вес); покрытие всех карточек — в тестах.
   ['eventCardWeights', 'Map<String, double>', raw.events.cardWeights],
+
+  // Автомобиль (v0.8): классы (эконом/универсал/дорогая), амортизация, содержание, такси/курьер.
+  ['carPriceIncomeMult', 'double', raw.car.priceIncomeMult],
+  ['carClassPriceMult', 'List<double>', raw.car.classPriceMult],
+  ['carDepreciationAnnualPct', 'List<double>', raw.car.depreciationAnnualPct],
+  ['carOwnershipCostPct', 'double', raw.car.ownershipCostPct],
+  ['carAccidentIncomeShare', 'double', raw.car.accidentIncomeShare],
+  ['carTaxiGrossIncomeShare', 'double', raw.car.taxiGrossIncomeShare],
+  ['carTaxiCostsIncomeShare', 'double', raw.car.taxiCostsIncomeShare],
+  ['carCourierGrossIncomeShare', 'double', raw.car.courierGrossIncomeShare],
+  ['carCourierCostsIncomeShare', 'double', raw.car.courierCostsIncomeShare],
+  ['carSidejobInitiativeThreshold', 'double', raw.car.sidejobInitiativeThreshold],
+  ['carSidejobInitiativeBonusShare', 'double', raw.car.sidejobInitiativeBonusShare],
 
   // Механики v3: «Расширенные финансы» (режим с флагом expanded; классика по умолчанию).
   ['rulesetVersion', 'int', raw.expansion.rulesetVersion],

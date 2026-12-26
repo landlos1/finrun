@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/balance_data.dart';
 import '../game/engine.dart';
 import 'amount_picker.dart';
+import 'credit_panel.dart';
 import 'theme.dart';
 
 ShapeBorder _paperShape() => RoundedRectangleBorder(
@@ -109,6 +110,7 @@ class _LoanDialogState extends State<_LoanDialog> {
                 padding: const EdgeInsets.all(9),
                 child: Text(
                   'DTI сейчас: ${(g.dtiNow * 100).round()}% из ${(g.maxDti * 100).round()}% · лимит суммы ${fmtMoney(sym, g.maxLoanAmount)}. '
+                  'Правило банка: платёж по всем долгам после кредита ≤ ${(Balance.maxPti * 100).round()}% месячного дохода. '
                   'Кредит — не доход: платёж по графику списывается каждый месяц; при нехватке наличных — просрочка.${g.expanded ? ' Рейтинг ${g.creditRating.round()}/100 → ставка ×${g.ratingRateFactor.toStringAsFixed(2)}.' : ''}',
                   style: kText(10, weight: FontWeight.w700, height: 1.4),
                 ),
@@ -185,6 +187,7 @@ class _LoanDialogState extends State<_LoanDialog> {
                       DealRow('Наличные после получения', fmtMoney(sym, g.cash + amount), color: InkColors.green),
                       DealRow('DTI после кредита', '${(offer.dtiAfter * 100).round()}% из ${(offer.maxDti * 100).round()}%'),
                       DealRow('Платёж / доход', '${(offer.paymentToIncome * 100).round()}%'),
+                      DealRow('Платежи по всем долгам', '${(offer.debtServiceAfter * 100).round()}% из ${(offer.maxDebtService * 100).round()}%'),
                     ],
                   ),
                 ),
@@ -272,6 +275,7 @@ class _StockDialogState extends State<_StockDialog> {
   late double _price;
   String? _message;
   bool _submitting = false; // подтверждение уходит один раз (preview → confirm → apply once)
+  bool _showCredit = false; // встроенный блок «Взять кредит и продолжить» (v0.8)
 
   bool get _isBuy => widget.buy;
 
@@ -281,7 +285,12 @@ class _StockDialogState extends State<_StockDialog> {
     final g = widget.g;
     _price = g.stockUnitPrice;
     if (_isBuy) {
-      _maxSteps = math.min(200, (g.cash / _price).floor());
+      final cashCap = (g.cash / _price).floor();
+      // С кредитом банка можно выбрать больше акций, чем наличных (v0.8, §7).
+      final creditCap = g.bankAvailable && g.bankLoan <= 0.01 && g.actionsLeft > 0
+          ? ((g.cash + g.maxLoanAmount) / _price).floor()
+          : cashCap;
+      _maxSteps = math.min(200, math.max(cashCap, creditCap));
       _steps = math.min(_maxSteps, 5);
     } else {
       _maxSteps = g.stocks <= 0.01 ? 0 : math.max(1, (g.stocks / _price).ceil());
@@ -300,6 +309,7 @@ class _StockDialogState extends State<_StockDialog> {
     final saleNow = amount * (1 - spread);
     final quote = g.previewStockTrade(buy: _isBuy, steps: _steps);
     final canConfirm = quote.canApply;
+    final creditOption = _isBuy && amount > 0.01 && g.cash + 1e-6 < amount && g.bankAvailable;
     final reasons = <String>[];
     if (_maxSteps < 1) {
       reasons.add(_isBuy
@@ -377,6 +387,34 @@ class _StockDialogState extends State<_StockDialog> {
                   const SizedBox(height: 8),
                   _notice('Выберите количество: нажмите «+» или сдвиньте ползунок вправо.', danger: true),
                 ],
+                if (creditOption && !_showCredit) ...[
+                  const SizedBox(height: 8),
+                  _notice('Наличных не хватает: не достаёт ${fmtMoney(sym, amount - g.cash)}. Можно уменьшить количество, взять кредит банка или отказаться.', danger: false),
+                  const SizedBox(height: 6),
+                  HardButton(
+                    label: 'ВЗЯТЬ КРЕДИТ И ПРОДОЛЖИТЬ',
+                    fontSize: 11.5,
+                    letterSpacing: 0.8,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                    onPressed: () => setState(() {
+                      _showCredit = true;
+                      _message = null;
+                    }),
+                  ),
+                ],
+                if (creditOption && _showCredit) ...[
+                  const SizedBox(height: 8),
+                  EmbeddedCreditPanel(
+                    key: ValueKey('stock_credit_$_steps'),
+                    g: g,
+                    title: 'Покупка акций',
+                    price: amount,
+                    actionsNeeded: 2,
+                    onCancel: () => setState(() => _showCredit = false),
+                    onConfirm: (loanAmount, term) => g.purchaseWithLoan(quote: quote, loanAmount: loanAmount, termMonths: term),
+                    onSuccess: () => Navigator.of(context).pop(),
+                  ),
+                ],
                 if (g.actionsLeft <= 0) ...[
                   const SizedBox(height: 8),
                   _notice('Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.', danger: true),
@@ -447,6 +485,7 @@ class _GoldDialogState extends State<_GoldDialog> {
   late double _step;
   String? _message;
   bool _submitting = false; // подтверждение уходит один раз (preview → confirm → apply once)
+  bool _showCredit = false; // встроенный блок «Взять кредит и продолжить» (v0.8)
 
   bool get _isBuy => widget.buy;
 
@@ -456,7 +495,12 @@ class _GoldDialogState extends State<_GoldDialog> {
     final g = widget.g;
     _step = g.tradeStep;
     if (_isBuy) {
-      _maxSteps = math.min(400, (g.cash / _step).floor());
+      final cashCap = (g.cash / _step).floor();
+      // С кредитом банка можно выбрать больше, чем наличных (v0.8, §7).
+      final creditCap = g.bankAvailable && g.bankLoan <= 0.01 && g.actionsLeft > 0
+          ? ((g.cash + g.maxLoanAmount) / _step).floor()
+          : cashCap;
+      _maxSteps = math.min(400, math.max(cashCap, creditCap));
       _steps = math.min(_maxSteps, 2);
     } else {
       _maxSteps = g.gold <= 0.01 ? 0 : math.max(1, math.min(400, (g.gold / _step).ceil()));
@@ -475,6 +519,7 @@ class _GoldDialogState extends State<_GoldDialog> {
     final saleNow = amount * (1 - spread);
     final quote = g.previewGoldTrade(buy: _isBuy, steps: _steps);
     final canConfirm = quote.canApply;
+    final creditOption = _isBuy && amount > 0.01 && g.cash + 1e-6 < amount && g.bankAvailable;
 
     return AlertDialog(
       backgroundColor: InkColors.paper,
@@ -545,6 +590,34 @@ class _GoldDialogState extends State<_GoldDialog> {
                   const SizedBox(height: 8),
                   _notice('Выберите сумму: нажмите «+» или сдвиньте ползунок вправо.', danger: true),
                 ],
+                if (creditOption && !_showCredit) ...[
+                  const SizedBox(height: 8),
+                  _notice('Наличных не хватает: не достаёт ${fmtMoney(sym, amount - g.cash)}. Можно уменьшить сумму, взять кредит банка или отказаться.', danger: false),
+                  const SizedBox(height: 6),
+                  HardButton(
+                    label: 'ВЗЯТЬ КРЕДИТ И ПРОДОЛЖИТЬ',
+                    fontSize: 11.5,
+                    letterSpacing: 0.8,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                    onPressed: () => setState(() {
+                      _showCredit = true;
+                      _message = null;
+                    }),
+                  ),
+                ],
+                if (creditOption && _showCredit) ...[
+                  const SizedBox(height: 8),
+                  EmbeddedCreditPanel(
+                    key: ValueKey('gold_credit_$_steps'),
+                    g: g,
+                    title: 'Покупка золота/валюты',
+                    price: amount,
+                    actionsNeeded: 2,
+                    onCancel: () => setState(() => _showCredit = false),
+                    onConfirm: (loanAmount, term) => g.purchaseWithLoan(quote: quote, loanAmount: loanAmount, termMonths: term),
+                    onSuccess: () => Navigator.of(context).pop(),
+                  ),
+                ],
                 if (g.actionsLeft <= 0) ...[
                   const SizedBox(height: 8),
                   _notice('Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.', danger: true),
@@ -610,6 +683,7 @@ class _BusinessCatalogDialog extends StatefulWidget {
 
 class _BusinessCatalogDialogState extends State<_BusinessCatalogDialog> {
   String? _message;
+  BusinessKind? _creditKind; // вид, который покупается в кредит (встроенный блок §7)
 
   @override
   Widget build(BuildContext context) {
@@ -644,7 +718,8 @@ class _BusinessCatalogDialogState extends State<_BusinessCatalogDialog> {
                 child: Text(
                   'Прибыль показана чистой — после операционных расходов, до личных налогов. '
                   'Наличные: ${fmtMoney(sym, g.cash)} · пассив бизнесов ≈ ${fmtMoney(sym, g.businessMonthlyExpected)}/мес.\n'
-                  'Каждый бизнес требует 1 действие и полной оплаты наличными; кнопка «КУПИТЬ» активна, когда хватает наличных и есть действие.',
+                  'Каждый бизнес требует 1 действие и полной оплаты наличными; кнопка «КУПИТЬ» активна, когда хватает наличных и есть действие. '
+                  'Если наличных не хватает, доступна покупка «В КРЕДИТ» — 2 действия (кредит банка + покупка) одной транзакцией.',
                   style: kText(9.5, weight: FontWeight.w700, height: 1.4),
                 ),
               ),
@@ -655,6 +730,23 @@ class _BusinessCatalogDialogState extends State<_BusinessCatalogDialog> {
               if (g.actionsLeft <= 0) ...[
                 const SizedBox(height: 8),
                 _notice('Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.', danger: true),
+              ],
+              if (_creditKind != null) ...[
+                const SizedBox(height: 8),
+                EmbeddedCreditPanel(
+                  key: ValueKey('biz_credit_${_creditKind!.name}'),
+                  g: g,
+                  title: 'Бизнес «${_creditKind!.ruName}»',
+                  price: g.businessPriceOf(_creditKind!),
+                  actionsNeeded: 2,
+                  onCancel: () => setState(() => _creditKind = null),
+                  onConfirm: (loanAmount, term) => g.purchaseWithLoan(
+                    quote: g.previewBusinessPurchase(_creditKind!),
+                    loanAmount: loanAmount,
+                    termMonths: term,
+                  ),
+                  onSuccess: () => Navigator.of(context).pop(),
+                ),
               ],
               const SizedBox(height: 8),
               for (final kind in BusinessKind.values) _card(kind, sym),
@@ -684,6 +776,8 @@ class _BusinessCatalogDialogState extends State<_BusinessCatalogDialog> {
     final owned = g.businesses.where((b) => b.kind == kind).length;
     final quote = g.previewBusinessPurchase(kind);
     final canBuy = quote.canApply;
+    final creditEligible = g.businessAvailable && g.actionsLeft > 0 && g.cash + 1e-6 < price && g.bankAvailable && g.bankLoan <= 0.01;
+    final active = canBuy || creditEligible;
     final skill = kind.skill;
     final ramp = Balance.businessRampMonths[kind.index];
     final sub = [
@@ -693,10 +787,10 @@ class _BusinessCatalogDialogState extends State<_BusinessCatalogDialog> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: HardBox(
-        color: canBuy ? InkColors.cream : InkColors.offBg,
+        color: active ? InkColors.cream : InkColors.offBg,
         radius: 10,
         border: 2.5,
-        shadow: canBuy ? kShadowMd : null,
+        shadow: active ? kShadowMd : null,
         padding: const EdgeInsets.all(9),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -730,7 +824,7 @@ class _BusinessCatalogDialogState extends State<_BusinessCatalogDialog> {
                 ),
                 const SizedBox(width: 6),
                 MiniButton(
-                  label: owned > 0 ? 'ЕЩЁ' : 'КУПИТЬ',
+                  label: canBuy ? (owned > 0 ? 'ЕЩЁ' : 'КУПИТЬ') : (creditEligible ? 'В КРЕДИТ' : (owned > 0 ? 'ЕЩЁ' : 'КУПИТЬ')),
                   fontSize: 10,
                   color: InkColors.teal,
                   bottomColor: InkColors.teal2,
@@ -744,12 +838,227 @@ class _BusinessCatalogDialogState extends State<_BusinessCatalogDialog> {
                                 : (quote.blockReason ?? (g.log.isNotEmpty ? g.log.last.text : 'Сделка не проведена.'));
                           });
                         }
-                      : null,
+                      : (creditEligible
+                          ? () => setState(() {
+                                _creditKind = kind;
+                                _message = null;
+                              })
+                          : null),
                 ),
               ],
             ),
             const SizedBox(height: 3),
             Text(sub, style: kText(8.5, weight: FontWeight.w700, color: InkColors.ink.withValues(alpha: 0.7), height: 1.3)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// =====================================================================
+// Автомобиль (v0.8): 3 класса, амортизация, содержание, подработки такси/курьер
+// =====================================================================
+
+Future<void> showCarDialog(BuildContext context, GameState g) {
+  return showDialog<void>(context: context, builder: (_) => _CarDialog(g: g));
+}
+
+class _CarDialog extends StatefulWidget {
+  final GameState g;
+  const _CarDialog({required this.g});
+
+  @override
+  State<_CarDialog> createState() => _CarDialogState();
+}
+
+class _CarDialogState extends State<_CarDialog> {
+  CarClass _cls = CarClass.economy;
+  bool _showCredit = false;
+  bool _submitting = false;
+  String? _message;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = widget.g;
+    final sym = g.c.symbol;
+    final price = g.carPriceOf(_cls);
+    final quote = g.previewCarPurchase(_cls);
+    final creditOption = !g.hasCar && g.cash + 1e-6 < price && g.bankAvailable && g.actionsLeft > 0;
+    final depPct = Balance.carDepreciationAnnualPct[_cls.index].round();
+
+    return AlertDialog(
+      backgroundColor: InkColors.paper,
+      surfaceTintColor: Colors.transparent,
+      shape: _paperShape(),
+      titlePadding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      title: Row(
+        children: [
+          Expanded(child: Text('АВТОМОБИЛЬ', style: rText(20, ls: 1.2))),
+          PillTag('ДЕЙСТВИЯ ${g.actionsLeft}/${Balance.actionsPerMonth}', bg: g.actionsLeft > 0 ? InkColors.gold : InkColors.paper3),
+        ],
+      ),
+      content: SizedBox(
+        width: 350,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              HardBox(
+                color: InkColors.cream,
+                radius: 10,
+                border: 2.5,
+                shadow: kShadowSm,
+                padding: const EdgeInsets.all(9),
+                child: Text(
+                  'Авто — потребительский актив, а не инвестиция: содержание ${Balance.carOwnershipCostPct.round()}% стоимости в год и амортизация '
+                  '−${Balance.carDepreciationAnnualPct.map((e) => e.round()).join(' / −')}% в год (эконом / универсал / дорогая). '
+                  'Заработать на машине можно только действиями: такси или курьер (1 действие, Инициатива ≥ ${Balance.carSidejobInitiativeThreshold.round()} → +${(Balance.carSidejobInitiativeBonusShare * 100).round()}% к чистому).',
+                  style: kText(9.5, weight: FontWeight.w700, height: 1.4),
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final cls in CarClass.values) ...[
+                _classCard(cls, sym, selected: cls == _cls),
+                const SizedBox(height: 6),
+              ],
+              HardBox(
+                color: InkColors.cream,
+                radius: 10,
+                border: 2.5,
+                shadow: kShadowSm,
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 5),
+                child: Column(
+                  children: [
+                    DealRow('Цена «${_cls.ruName}»', fmtMoney(sym, price), bold: true),
+                    DealRow('Содержание', '${fmtMoney(sym, price * Balance.carOwnershipCostPct / 100 / 12)}/мес (${Balance.carOwnershipCostPct.round()}%/год)'),
+                    DealRow('Амортизация', '−$depPct% в год'),
+                    DealRow('Такси: чистыми за действие', fmtMoney(sym, g.taxiNet), color: InkColors.green),
+                    DealRow('Курьер: чистыми за действие', fmtMoney(sym, g.courierNet), color: InkColors.green),
+                    const DashedLine(),
+                    DealRow('Наличные после покупки', fmtMoney(sym, g.cash - price), color: g.cash >= price ? InkColors.green : InkColors.red2),
+                    if (g.expanded) DealRow('Полис «Авто» и ДТП', 'доступны в expanded'),
+                  ],
+                ),
+              ),
+              if (g.hasCar) ...[
+                const SizedBox(height: 8),
+                _notice('Автомобиль уже есть — второй не нужен.', danger: true),
+              ] else if (g.actionsLeft <= 0) ...[
+                const SizedBox(height: 8),
+                _notice('Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.', danger: true),
+              ] else if (creditOption && !_showCredit) ...[
+                const SizedBox(height: 8),
+                _notice('Наличных не хватает: не достаёт ${fmtMoney(sym, price - g.cash)}. Можно выбрать класс дешевле, взять кредит банка или отказаться.', danger: false),
+                const SizedBox(height: 6),
+                HardButton(
+                  label: 'ВЗЯТЬ КРЕДИТ И ПРОДОЛЖИТЬ',
+                  fontSize: 11.5,
+                  letterSpacing: 0.8,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                  onPressed: () => setState(() {
+                    _showCredit = true;
+                    _message = null;
+                  }),
+                ),
+              ] else if (!g.hasCar && g.cash + 1e-6 < price && !g.bankAvailable) ...[
+                const SizedBox(height: 8),
+                _notice('Наличных не хватает, а банковский кредит в этой стране недоступен — выберите класс дешевле.', danger: true),
+              ],
+              if (creditOption && _showCredit && !g.hasCar) ...[
+                const SizedBox(height: 8),
+                EmbeddedCreditPanel(
+                  key: ValueKey('car_credit_${_cls.name}'),
+                  g: g,
+                  title: 'Автомобиль «${_cls.ruName}»',
+                  price: price,
+                  actionsNeeded: 2,
+                  onCancel: () => setState(() => _showCredit = false),
+                  onConfirm: (loanAmount, term) => g.purchaseWithLoan(
+                    quote: g.previewCarPurchase(_cls),
+                    loanAmount: loanAmount,
+                    termMonths: term,
+                  ),
+                  onSuccess: () => Navigator.of(context).pop(),
+                ),
+              ],
+              if (_message != null) ...[
+                const SizedBox(height: 8),
+                _notice(_message!, danger: true),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('ЗАКРЫТЬ', style: kText(11, color: InkColors.red2, weight: FontWeight.w900, ls: 1.2)),
+        ),
+        if (!g.hasCar)
+          HardButton(
+            label: 'КУПИТЬ ЗА ${fmtMoney(sym, price)}',
+            fontSize: 12,
+            letterSpacing: 0.6,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            onPressed: quote.canApply
+                ? () {
+                    if (_submitting) return;
+                    _submitting = true;
+                    if (g.confirmTrade(quote)) {
+                      Navigator.of(context).pop();
+                    } else {
+                      _submitting = false;
+                      setState(() => _message = g.log.isNotEmpty ? g.log.last.text : (quote.blockReason ?? 'Сделка не проведена.'));
+                    }
+                  }
+                : null,
+          ),
+      ],
+    );
+  }
+
+  Widget _classCard(CarClass cls, String sym, {required bool selected}) {
+    final g = widget.g;
+    final price = g.carPriceOf(cls);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() {
+        _cls = cls;
+        _showCredit = false;
+        _message = null;
+      }),
+      child: Container(
+        padding: const EdgeInsets.all(9),
+        decoration: BoxDecoration(
+          color: selected ? InkColors.ink : InkColors.cream,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: InkColors.ink, width: 2.5),
+          boxShadow: selected ? kShadowSm : null,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(cls.ruName.toUpperCase(), style: rText(12, ls: 0.8, color: selected ? InkColors.gold : InkColors.ink, height: 1.15)),
+                  const SizedBox(height: 2),
+                  Text(cls.hint, style: kText(8.5, weight: FontWeight.w700, color: selected ? InkColors.paper : const Color(0xFF6B5C3E), height: 1.3)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(fmtMoney(sym, price), style: mText(11, color: selected ? InkColors.gold : InkColors.ink)),
+                Text('−${Balance.carDepreciationAnnualPct[cls.index].round()}%/год', style: kText(8.5, weight: FontWeight.w800, color: selected ? InkColors.paper : const Color(0xFF6B5C3E))),
+              ],
+            ),
           ],
         ),
       ),

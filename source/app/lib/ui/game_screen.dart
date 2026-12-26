@@ -176,6 +176,7 @@ class _GameScreenState extends State<GameScreen> {
   Future<void> _openStockTrade(bool buy) => _openTradeDialog(() => showStockDialog(context, g, buy: buy));
   Future<void> _openGoldTrade(bool buy) => _openTradeDialog(() => showGoldDialog(context, g, buy: buy));
   Future<void> _openBusinessCatalog() => _openTradeDialog(() => showBusinessCatalogDialog(context, g));
+  Future<void> _openCarDialog() => _openTradeDialog(() => showCarDialog(context, g));
 
   String _ptiText(double pti, double limit) => '${(pti * 100).toStringAsFixed(pti > limit + 1e-9 ? 1 : 0)}%';
 
@@ -990,14 +991,39 @@ class _GameScreenState extends State<GameScreen> {
               color: InkColors.teal,
               onTap: _openBusinessCatalog,
             ),
-          if (g.expanded && !g.hasCar)
+          if (!g.hasCar)
             _actionTile(
-              title: 'КУПИТЬ АВТОМОБИЛЬ',
-              sub: 'содержание ${Balance.carOwnershipCostPct.round()}%/год · открывает полис «Авто» и событие ДТП · только наличные',
-              trailing: fmtMoney(sym, g.carPrice),
+              title: 'КУПИТЬ АВТОМОБИЛЬ · 3 КЛАССА',
+              sub: 'эконом / универсал / дорогая · амортизация ${Balance.carDepreciationAnnualPct.map((e) => e.round()).join('/')}%/год · '
+                  'содержание ${Balance.carOwnershipCostPct.round()}%/год · такси и курьер за 1 действие · можно в кредит',
+              trailing: 'от ${fmtMoney(sym, g.carPrice)}',
               color: InkColors.navy,
-              onTap: act(g.cash >= g.carPrice, () => _do(() => g.buyCar())),
+              onTap: (_rolling || _moving || g.finished) ? null : _openCarDialog,
             ),
+          if (g.hasCar) ...[
+            _actionTile(
+              title: 'ТАКСИ · 1 ДЕЙСТВИЕ',
+              sub: g.carBrokenMonths > 0
+                  ? 'Авто в ремонте: подработки недоступны ещё ${g.carBrokenMonths} мес.'
+                  : 'валовый ${fmtMoney(sym, g.taxiGross)} − топливо/износ ${fmtMoney(sym, g.taxiCosts)} = чистыми ${fmtMoney(sym, g.taxiNet)}'
+                      '${g.sidejobInitiativeFactor > 1 ? ' (Инициатива ≥ ${Balance.carSidejobInitiativeThreshold.round()}: +${(Balance.carSidejobInitiativeBonusShare * 100).round()}%)' : ''} · разовый доход после налогов',
+              trailing: fmtMoney(sym, g.taxiNet),
+              color: InkColors.gold,
+              inkLetter: true,
+              onTap: act(g.carBrokenMonths == 0, () => _do(() => g.runTaxi())),
+            ),
+            _actionTile(
+              title: 'КУРЬЕР · 1 ДЕЙСТВИЕ',
+              sub: g.carBrokenMonths > 0
+                  ? 'Авто в ремонте: подработки недоступны ещё ${g.carBrokenMonths} мес.'
+                  : 'валовый ${fmtMoney(sym, g.courierGross)} − топливо/износ ${fmtMoney(sym, g.courierCosts)} = чистыми ${fmtMoney(sym, g.courierNet)}'
+                      '${g.sidejobInitiativeFactor > 1 ? ' (Инициатива ≥ ${Balance.carSidejobInitiativeThreshold.round()}: +${(Balance.carSidejobInitiativeBonusShare * 100).round()}%)' : ''} · разовый доход после налогов',
+              trailing: fmtMoney(sym, g.courierNet),
+              color: InkColors.gold,
+              inkLetter: true,
+              onTap: act(g.carBrokenMonths == 0, () => _do(() => g.runCourier())),
+            ),
+          ],
           if (g.bankAvailable)
             _actionTile(
               title: 'КРЕДИТ В БАНКЕ',
