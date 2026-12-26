@@ -110,6 +110,26 @@ const map = [
   ['bankruptCap', 'int', raw.score.bankruptCap],
   ['freedomFloor', 'int', raw.score.freedomFloor],
 
+  // События: выбор, доступность, кулдауны и поведенческие константы (v0.4).
+  ['eventCooldown', 'int', raw.events.cooldown],
+  ['eventHeavyCooldown', 'int', raw.events.heavyCooldown],
+  ['eventWeightPositive', 'double', raw.events.weightPositive],
+  ['eventWeightNegative', 'double', raw.events.weightNegative],
+  ['eventWeightChoice', 'double', raw.events.weightChoice],
+  ['scamLossShare', 'double', raw.events.scamLossShare],
+  ['friendLoanShare', 'double', raw.events.friendLoanShare],
+  ['friendReturnNetwork', 'double', raw.events.friendReturnNetwork],
+  ['carPriceIncomeMult', 'double', raw.events.carPriceIncomeMult],
+  ['carOwnershipCostPct', 'double', raw.events.carOwnershipCostPct],
+  ['carAccidentIncomeShare', 'double', raw.events.carAccidentIncomeShare],
+  ['depositPromoBonusPct', 'double', raw.events.depositPromoBonusPct],
+  ['depositPromoMonths', 'int', raw.events.depositPromoMonths],
+  ['depositFeeShare', 'double', raw.events.depositFeeShare],
+  ['payCutPct', 'double', raw.events.payCutPct],
+  ['payCutMonths', 'int', raw.events.payCutMonths],
+  ['stockDropMinPct', 'double', raw.events.stockDropMinPct],
+  ['stockDropMaxPct', 'double', raw.events.stockDropMaxPct],
+
   // Механики v3: «Расширенные финансы» (режим с флагом expanded; классика по умолчанию).
   ['rulesetVersion', 'int', raw.expansion.rulesetVersion],
   ['ratingStart', 'double', raw.expansion.ratingStart],

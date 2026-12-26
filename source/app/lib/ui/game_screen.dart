@@ -972,6 +972,14 @@ class _GameScreenState extends State<GameScreen> {
               color: InkColors.teal,
               onTap: act(g.cash >= g.businessPrice, () => _do(() => g.buyBusiness())),
             ),
+          if (g.expanded && !g.hasCar)
+            _actionTile(
+              title: 'КУПИТЬ АВТОМОБИЛЬ',
+              sub: 'содержание ${Balance.carOwnershipCostPct.round()}%/год · открывает полис «Авто» и событие ДТП · только наличные',
+              trailing: fmtMoney(sym, g.carPrice),
+              color: InkColors.navy,
+              onTap: act(g.cash >= g.carPrice, () => _do(() => g.buyCar())),
+            ),
           if (g.bankAvailable)
             _actionTile(
               title: 'КРЕДИТ В БАНКЕ',

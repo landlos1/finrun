@@ -10,10 +10,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 Country byIso(String iso) => kCountries.firstWhere((c) => c.iso == iso);
 
-/// Прожить один месяц: пройти через клетку «Получка» (10) и пропустить сделку.
+/// Прожить один месяц: встать на 8 и бросить 2 → получка на 10 (без карточки клетки).
 void advanceMonth(GameState g) {
   g.boardPos = 8;
-  g.rollBoardDice(forced: 3);
+  g.rollBoardDice(forced: 2); // 8 → 10: клетка назначения сама «Получка», карточка не тянется
   if (g.boardCard != null) g.resolveBoardCard(1);
 }
 

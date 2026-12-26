@@ -16,7 +16,7 @@ class ReportTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sym = g.c.symbol;
-    final assets = g.deposit + g.stocks + g.gold + g.homeValue + g.rentalValue + g.businessValue;
+    final assets = g.deposit + g.stocks + g.gold + g.homeValue + g.rentalValue + g.businessValue + g.carValue;
     final debt = g.totalDebt;
     final annualIncome = g.monthlyIncome * 12;
     final debtRatio = annualIncome > 0 ? debt / annualIncome : 0.0;
@@ -104,8 +104,10 @@ class ReportTab extends StatelessWidget {
           const SizedBox(height: 6),
           for (final kind in InsuranceKind.values)
             _toggle(
-              title: '${kind.ruName.toUpperCase()}${g.isInsured(kind) ? ' · АКТИВЕН' : ''}',
-              sub: '${kind.hint} · ${g.isInsured(kind) ? 'взнос ${fmtMoney(sym, g.insurancePremiumPerKind)}/мес' : 'взнос ${fmtMoney(sym, g.insurancePremiumPerKind)}/мес · первый сразу'}',
+              title: '${kind.ruName.toUpperCase()}${g.isInsured(kind) ? ' · АКТИВЕН' : (kind == InsuranceKind.auto && !g.hasCar ? ' · НУЖЕН АВТОМОБИЛЬ' : '')}',
+              sub: kind == InsuranceKind.auto && !g.hasCar
+                  ? '${kind.hint} · полис заработает после покупки автомобиля (вкладка «Рынок»)'
+                  : '${kind.hint} · ${g.isInsured(kind) ? 'взнос ${fmtMoney(sym, g.insurancePremiumPerKind)}/мес' : 'взнос ${fmtMoney(sym, g.insurancePremiumPerKind)}/мес · первый сразу'}',
               value: g.isInsured(kind),
               onTap: () => run(() => g.toggleInsurance(kind)),
             ),

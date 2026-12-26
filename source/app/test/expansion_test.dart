@@ -5,7 +5,6 @@ import 'dart:math' as math;
 import 'package:finrun/data/balance_data.dart';
 import 'package:finrun/data/countries_data.dart';
 import 'package:finrun/game/engine.dart';
-import 'package:finrun/game/events.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Country byIso(String iso) => kCountries.firstWhere((c) => c.iso == iso);
@@ -373,37 +372,53 @@ void main() {
     expect(g.totalDebt, closeTo(685, 0.01));
   });
 
-  test('расширенный режим: в колоде страховые случаи (здоровье, жильё, авто, жизнь), в классике — нет', () {
+  test('расширенный режим: страховые случаи в колоде только по доступности (жильё, авто, жизнь)', () {
     final classic = newGame(byIso('CHE'), seed: 1);
-    final classicDeck = buildEventDeck(classic);
+    final classicDeck = classic.availableEvents();
     expect(classicDeck.any((e) => e.id == 'x_home' || e.id == 'x_auto' || e.id == 'x_life'), isFalse);
-    expect(classicDeck.firstWhere((e) => e.id == 'g_medical').choices.first.label, contains('Оплатить из накоплений'));
+    expect(classicDeck.firstWhere((e) => e.id == 'g_medical').choices.first.label, contains('Оплатить лечение наличными'));
 
+    // CHE, expanded, без жилья, авто и полисов: доступны медицина и x_life,
+    // а x_home и x_auto не занимают место в колоде.
     final g = newGame(byIso('CHE'), seed: 1, expanded: true);
     g.cash = 50000;
-    final deck = buildEventDeck(g);
-    final ids = deck.map((e) => e.id).toSet();
-    expect(ids.containsAll(['g_medical', 'x_home', 'x_auto', 'x_life']), isTrue);
+    final avail = g.availableEvents().map((e) => e.id).toSet();
+    expect(avail.containsAll(['g_medical', 'x_life']), isTrue);
+    expect(avail.contains('x_home'), isFalse, reason: 'нет жилья и полиса «Жильё»');
+    expect(avail.contains('x_auto'), isFalse, reason: 'нет автомобиля');
+
+    // С полисом «Жильё» x_home становится доступен; с автомобилем — x_auto.
+    final gIns = newGame(byIso('CHE'), seed: 1, expanded: true);
+    gIns.cash = 50000;
+    expect(gIns.toggleInsurance(InsuranceKind.home), isTrue);
+    expect(gIns.availableEvents().any((e) => e.id == 'x_home'), isTrue);
+    gIns.carValue = gIns.carPrice;
+    expect(gIns.availableEvents().any((e) => e.id == 'x_auto'), isTrue);
+
+    final deck = g.availableEvents();
     final medical = deck.firstWhere((e) => e.id == 'g_medical');
     expect(medical.text, contains('не активен'));
-    expect(medical.choices.first.label, contains('Лечиться'));
+    expect(medical.choices.first.label, contains('Лечиться наличными'));
 
-    // Без полиса «Оплатить счёт» списывает весь ущерб.
-    final cashBefore = g.cash;
-    final home = deck.firstWhere((e) => e.id == 'x_home');
-    final gross = g.monthlyExpenses * 0.8;
-    home.choices[0].apply(g);
-    expect(g.cash, closeTo(cashBefore - gross, 0.01));
+    // Без полиса «Оплатить счёт наличными» списывает весь ущерб (x_home доступен как владельцу жилья).
+    final owner = newGame(byIso('CHE'), seed: 1, expanded: true);
+    owner.cash = 50000;
+    owner.ownsHome = true;
+    final cashBefore = owner.cash;
+    final home = owner.availableEvents().firstWhere((e) => e.id == 'x_home');
+    final gross = owner.monthlyExpenses * 0.8;
+    home.choices[0].apply(owner);
+    expect(owner.cash, closeTo(cashBefore - gross, 0.01));
     // Повторное применение того же события (тот же eventId) не списывает второй раз.
-    final afterOnce = g.cash;
-    home.choices[0].apply(g);
-    expect(g.cash, closeTo(afterOnce, 0.01));
+    final afterOnce = owner.cash;
+    home.choices[0].apply(owner);
+    expect(owner.cash, closeTo(afterOnce, 0.01));
 
     // С полисом «Жильё»: списывается только франшиза (если ущерб выше неё).
     final g2 = newGame(byIso('CHE'), seed: 1, expanded: true);
     g2.cash = 50000;
-    final deck2 = buildEventDeck(g2);
-    final home2 = deck2.firstWhere((e) => e.id == 'x_home');
+    g2.ownsHome = true;
+    final home2 = g2.availableEvents().firstWhere((e) => e.id == 'x_home');
     expect(g2.toggleInsurance(InsuranceKind.home), isTrue);
     final cash2 = g2.cash;
     final gross2 = g2.monthlyExpenses * 0.8;
@@ -414,10 +429,10 @@ void main() {
     // Страховой случай добавил стресс (с учётом устойчивости).
     expect(g2.stress, greaterThan(Balance.stressStart));
 
-    // Классическое событие «Болезнь или травма» не использует страховку v3.
-    final g3 = newGame(byIso('USA'), seed: 1);
+    // Классическое событие «Болезнь или травма» (не США) не использует страховку v3.
+    final g3 = newGame(byIso('JPN'), seed: 1);
     g3.cash = 10000;
-    final medClassic = buildEventDeck(g3).firstWhere((e) => e.id == 'g_medical');
+    final medClassic = g3.availableEvents().firstWhere((e) => e.id == 'g_medical');
     medClassic.choices[0].apply(g3);
     expect(g3.cash, closeTo(10000 - g3.monthlyExpenses * 0.7, 0.01));
     expect(g3.unpaidBills, 0);

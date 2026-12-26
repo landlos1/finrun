@@ -85,16 +85,44 @@ class EventChoice {
   const EventChoice(this.label, this.apply, {this.hint, this.result});
 }
 
+/// Тон события для взвешенного выбора из колоды:
+/// positive — возможности и хорошие новости; negative — счета, потери, риски;
+/// choice — решения-развилки (потратить / схитрить / отказаться).
+enum EventTone { positive, negative, choice }
+
 class GameEvent {
   final String id;
   final String title;
   final String text;
   final List<EventChoice> choices;
+
+  /// Категория для выбора из колоды (веса категорий — balance.json → events).
+  final EventTone tone;
+
+  /// Индивидуальный вес внутри категории (по умолчанию 1.0).
+  final double weight;
+
+  /// Тяжёлое негативное событие: не выпадает два раза подряд (events.heavyCooldown).
+  final bool heavy;
+
+  /// Сколько последних вытянутых карточек блокируют повтор этого ID
+  /// (−1 — общий events.cooldown из balance.json).
+  final int cooldown;
+
+  /// Условие доступности по состоянию игры (имущество, активы, страховка и т.п.):
+  /// недоступные события не участвуют в розыгрыше и не занимают место в колоде.
+  final bool Function(GameState g)? available;
+
   const GameEvent({
     required this.id,
     required this.title,
     required this.text,
     required this.choices,
+    this.tone = EventTone.choice,
+    this.weight = 1.0,
+    this.heavy = false,
+    this.cooldown = -1,
+    this.available,
   });
 }
 
@@ -159,8 +187,25 @@ class GameState {
   double rentalValue = 0;
   double businessValue = 0;
   bool ownsHome = false;
+
+  /// Автомобиль (покупка во вкладке «Рынок» в режиме expanded): даёт актив,
+  /// расходы на содержание и открывает событие ДТП и полис «Авто».
+  double carValue = 0;
+  bool get hasCar => carValue > 1;
+
   int charityTurns = 0; // сколько ходов ещё действует «благотворительность» (2 кубика)
   List<int>? lastDicePair; // два кубика, если действует благотворительность
+
+  /// Друг должен вернуть долг на ближайшей получке (0 — долга нет).
+  double friendLoan = 0;
+
+  /// Временное снижение оклада (событие «Сокращение»): месяцев осталось и множитель.
+  int payCutMonths = 0;
+  double payCutFactor = 1.0;
+
+  /// Промо-ставка по вкладу на ограниченный срок (событие «Повышенная ставка»).
+  int depositPromoMonths = 0;
+  double depositPromoBonus = 0;
 
   /// Оклад до налогов (брутто). [monthlyIncome] — нетто на руки после прогрессии.
   double grossIncome = 0;
@@ -256,6 +301,7 @@ class GameState {
 
   final List<GameLogEntry> log = [];
   final List<String> _recentEvents = [];
+  int _heavyBlock = 0; // сколько следующих розыгрышей не выдавать тяжёлые события
 
   // Доска
   int boardPos = 0;
@@ -404,12 +450,18 @@ class GameState {
   double get rentalOwnershipCostMonthly => rentalValue * Balance.rentalRepairPct / 100 / 12;
   double get businessOpexMonthly => businessValue * Balance.businessOpexPct / 100 / 12;
 
-  /// Стоимость владения активами (ремонт/налог жилья, ремонт аренды, OPEX бизнеса).
-  double get ownershipCostsMonthly => homeOwnershipCostMonthly + rentalOwnershipCostMonthly + businessOpexMonthly;
+  /// Автомобиль: цена = carPriceIncomeMult × месячный оклад, содержание — carOwnershipCostPct %/год.
+  double get carPrice => monthlyIncome * Balance.carPriceIncomeMult;
+  double get carOwnershipCostMonthly => carValue * Balance.carOwnershipCostPct / 100 / 12;
+
+  /// Стоимость владения активами (ремонт/налог жилья, ремонт аренды, OPEX бизнеса, авто).
+  double get ownershipCostsMonthly =>
+      homeOwnershipCostMonthly + rentalOwnershipCostMonthly + businessOpexMonthly + carOwnershipCostMonthly;
 
   double get monthlyExpenses => baseExpenses + (ownsHome ? 0 : rentMonthly) + ownershipCostsMonthly;
 
-  double get depositRateNow => c.depositRate + depositBonus;
+  /// Ставка по вкладу: базовая + постоянные бонусы событий + промо-ставка на срок.
+  double get depositRateNow => c.depositRate + depositBonus + (depositPromoMonths > 0 ? depositPromoBonus : 0.0);
 
   /// Проценты по вкладу (гросс, до налога).
   double get depositMonthlyInterest => deposit * depositRateNow / 100 / 12;
@@ -510,7 +562,8 @@ class GameState {
       gold +
       homeValue +
       rentalValue +
-      businessValue -
+      businessValue +
+      carValue -
       consumerDebt -
       bankLoan -
       mortgageDebt -
@@ -623,8 +676,11 @@ class GameState {
   }
 
   // ---------- Деньги ----------
-  /// Трата с каскадным списанием: кэш → вклад (комиссия 1%) → акции (спред 5%)
-  /// → золото (спред 3%) → потреб. долг. Наличные никогда не уходят в минус.
+  /// Автоматическое каскадное списание для ОБЯЗАТЕЛЬНЫХ платежей (расходы месяца,
+  /// проценты): кэш → вклад (комиссия 1%) → акции (спред 5%) → золото (спред 3%)
+  /// → потреб. долг (в expanded — неоплаченные счета). Наличные не уходят в минус.
+  /// В событиях не используется: там выборы оплаты строятся явно через
+  /// [payFromCash] / [payFromAssets] / рассрочку, чтобы игрок видел продажу активов.
   void spend(double amount, {String? reason}) {
     if (amount <= 0) return;
     if (cash >= amount) {
@@ -680,6 +736,146 @@ class GameState {
         consumerDebt += left;
         log.add(GameLogEntry(month, 'Не хватило денег${reason != null ? ' ($reason)' : ''}: ${fmtUsd(left)} ушло в долг под ${c.lendingRate.toStringAsFixed(0)}%.', 'expense'));
       }
+    }
+  }
+
+  /// Ликвидные активы к получению при продаже: наличные + вклад (комиссия 1%) +
+  /// акции (спред 5%) + золото/валюта (спред 3%). Без недвижимости, бизнеса и авто.
+  double get liquidAssets =>
+      cash +
+      deposit * (1 - Balance.depositWithdrawPenaltyPct / 100) +
+      stocks * (1 - Balance.saleSpreadStocksPct / 100) +
+      gold * (1 - Balance.saleSpreadGoldPct / 100);
+
+  /// Явная оплата только из наличных (без каскада и долга). false — наличных не хватает.
+  bool payFromCash(double amount, {String? reason}) {
+    if (amount <= 0.01) return true;
+    if (cash + 1e-9 < amount) return false;
+    cash -= amount;
+    if (reason != null) log.add(GameLogEntry(month, 'Оплачено наличными ${fmtUsd(amount)} ($reason).', 'expense'));
+    return true;
+  }
+
+  /// Явно поднять наличные с вклада (комиссия 1%), акций (спред 5%) и золота (3%).
+  /// Если всех ликвидных активов не хватает — ничего не продаёт и возвращает 0.
+  /// Возвращает сумму, полученную на руки (наличные пополняются на неё).
+  double raiseCash(double need) {
+    if (need <= 0.01) return 0;
+    if (liquidAssets + 1e-6 < need) return 0;
+    var left = need;
+    var raised = 0.0;
+    if (left > 0.001 && deposit > 0) {
+      final keep = 1 - Balance.depositWithdrawPenaltyPct / 100;
+      final units = math.min(deposit, left / keep);
+      deposit -= units;
+      final got = units * keep;
+      cash += got;
+      raised += got;
+      left -= got;
+      log.add(GameLogEntry(month, 'Снято с вклада ${fmtUsd(units)} под платёж (комиссия ${Balance.depositWithdrawPenaltyPct.round()}%).', 'expense'));
+    }
+    if (left > 0.001 && stocks > 0) {
+      final keep = 1 - Balance.saleSpreadStocksPct / 100;
+      final units = math.min(stocks, left / keep);
+      stocks -= units;
+      final got = units * keep;
+      cash += got;
+      raised += got;
+      left -= got;
+      log.add(GameLogEntry(month, 'Продано акций ${fmtUsd(units)} под платёж (спред ${Balance.saleSpreadStocksPct.round()}%).', 'expense'));
+    }
+    if (left > 0.001 && gold > 0) {
+      final keep = 1 - Balance.saleSpreadGoldPct / 100;
+      final units = math.min(gold, left / keep);
+      gold -= units;
+      final got = units * keep;
+      cash += got;
+      raised += got;
+      left -= got;
+      log.add(GameLogEntry(month, 'Продано золота/валюты ${fmtUsd(units)} под платёж (спред ${Balance.saleSpreadGoldPct.round()}%).', 'expense'));
+    }
+    return raised;
+  }
+
+  /// Явная оплата счёта: наличные, затем (если не хватает) продажа вклада/акций/золота
+  /// со спредами. Без автоматического долга: если ликвидных активов не хватает —
+  /// false и состояние не меняется.
+  bool payFromAssets(double amount, {String? reason}) {
+    if (amount <= 0.01) return true;
+    if (liquidAssets + 1e-6 < amount) return false;
+    final fromAssets = amount - cash;
+    if (fromAssets > 0.001) raiseCash(fromAssets);
+    cash = math.max(0.0, cash - amount);
+    if (reason != null) log.add(GameLogEntry(month, 'Оплачено ${fmtUsd(amount)} ($reason) — из наличных и с продажей части активов.', 'expense'));
+    return true;
+  }
+
+  /// Купить автомобиль (режим expanded): 1 действие, полная оплата наличными.
+  /// Актив индексируется с инфляцией, содержание — carOwnershipCostPct % в год;
+  /// открывает полис «Авто» и событие ДТП.
+  void buyCar() {
+    if (!_actionGuard() || hasCar) return;
+    if (!expanded) {
+      log.add(GameLogEntry(month, 'Автомобиль доступен только в режиме «Расширенные финансы».', 'info'));
+      return;
+    }
+    final price = carPrice;
+    if (cash + 1e-9 < price) {
+      log.add(GameLogEntry(month, 'На автомобиль нужно ${fmtUsd(price)} наличными — не хватает ${fmtUsd(price - cash)}.', 'info'));
+      return;
+    }
+    _useAction();
+    cash -= price;
+    carValue = price;
+    goodDecisions++;
+    log.add(GameLogEntry(month,
+        'Куплен автомобиль за ${fmtUsd(price)}: содержание ${fmtUsd(carOwnershipCostMonthly)}/мес (${Balance.carOwnershipCostPct.round()}%/год). Доступны полис «Авто» и событие ДТП.', 'milestone'));
+    _checkEnd();
+  }
+
+  /// Временное снижение оклада (событие «Сокращение»): grossIncome × (1 − dropShare)
+  /// на [months] получок; восстанавливается автоматически (_tickPayCut).
+  void applyPayCut(double dropShare, int months, {String? reason}) {
+    if (dropShare <= 0 || months <= 0) return;
+    final factor = 1 - dropShare;
+    grossIncome *= factor;
+    _recalcNet();
+    payCutFactor = factor;
+    payCutMonths = months;
+    log.add(GameLogEntry(month,
+        'Оклад снижен на ${(dropShare * 100).round()}% на $months мес. (${reason ?? 'сокращение'}): доход ${fmtUsd(monthlyIncome)}/мес.', 'income'));
+  }
+
+  void _tickPayCut() {
+    if (payCutMonths <= 0) return;
+    payCutMonths--;
+    if (payCutMonths == 0) {
+      grossIncome /= payCutFactor;
+      payCutFactor = 1.0;
+      _recalcNet();
+      log.add(GameLogEntry(month, 'Оклад восстановлен: ${fmtUsd(monthlyIncome)}/мес.', 'income'));
+    }
+  }
+
+  void _tickDepositPromo() {
+    if (depositPromoMonths <= 0) return;
+    depositPromoMonths--;
+    if (depositPromoMonths == 0) {
+      depositPromoBonus = 0;
+      log.add(GameLogEntry(month, 'Промо-ставка по вкладу закончилась: ставка ${depositRateNow.toStringAsFixed(1)}%.', 'info'));
+    }
+  }
+
+  /// Друг возвращает долг на ближайшей получке, если Связи ≥ friendReturnNetwork; иначе — нет.
+  void _settleFriendLoan() {
+    if (friendLoan <= 0.01) return;
+    final amount = friendLoan;
+    friendLoan = 0;
+    if (skills[Skill.network]! >= Balance.friendReturnNetwork) {
+      cash += amount;
+      log.add(GameLogEntry(month, 'Друг вернул долг ${fmtUsd(amount)} (Связи ${skills[Skill.network]!.toStringAsFixed(1)} ≥ ${Balance.friendReturnNetwork}).', 'income'));
+    } else {
+      log.add(GameLogEntry(month, 'Друг не смог вернуть долг ${fmtUsd(amount)} (Связи ${skills[Skill.network]!.toStringAsFixed(1)} < ${Balance.friendReturnNetwork}).', 'expense'));
     }
   }
 
@@ -839,6 +1035,7 @@ class GameState {
     rentMonthly *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
     if (ownsHome && homeValue > 0) homeValue *= inflMonth;
     if (rentalValue > 0) rentalValue *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
+    if (carValue > 0) carValue *= inflMonth;
 
     // FX / золото: курс дрейфует на (ia − мировой якорь 2%).
     final fxMonth = math.pow((1 + ia / 100) / (1 + Balance.worldInflationAnchorPct / 100), 1 / 12).toDouble();
@@ -877,6 +1074,7 @@ class GameState {
       deposit += depInterest;
       totalInterestEarned += depInterest;
     }
+    _tickDepositPromo();
     // Акции: дрейф μ = stockReturn (номинал), волатильность σ/√12.
     if (stocks > 0) {
       final mu = c.stockReturn / 100 / 12;
@@ -941,6 +1139,8 @@ class GameState {
         'расходы ${fmtUsd(expenses)} (в т.ч. владение ${fmtUsd(ownershipCostsMonthly)}), проценты ${fmtUsd(interest)}. '
         'Стресс ${stress.round()}/100$demandNote.',
         'income'));
+    _settleFriendLoan();
+    _tickPayCut();
     _checkEnd();
   }
 
@@ -1361,6 +1561,10 @@ class GameState {
       log.add(GameLogEntry(month, 'Полис «${kind.ruName}» отключён: взносы больше не начисляются, выплат не будет.', 'action'));
       return true;
     }
+    if (kind == InsuranceKind.auto && !hasCar) {
+      log.add(GameLogEntry(month, 'Полис «Авто» недоступен без автомобиля: сначала купите авто во вкладке «Рынок».', 'info'));
+      return false;
+    }
     final premium = insurancePremiumPerKind;
     if (cash + 1e-9 < premium) {
       log.add(GameLogEntry(month, 'Для полиса «${kind.ruName}» нужен первый взнос ${fmtUsd(premium)} наличными — не хватает.', 'info'));
@@ -1445,6 +1649,7 @@ class GameState {
     rentMonthly *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
     if (ownsHome && homeValue > 0) homeValue *= inflMonth;
     if (rentalValue > 0) rentalValue *= math.pow(1 + ia * Balance.rentIndexShare / 100, 1 / 12).toDouble();
+    if (carValue > 0) carValue *= inflMonth;
 
     // FX / золото.
     final fxMonth = math.pow((1 + ia / 100) / (1 + Balance.worldInflationAnchorPct / 100), 1 / 12).toDouble();
@@ -1481,6 +1686,7 @@ class GameState {
       deposit += depInterest;
       totalInterestEarned += depInterest;
     }
+    _tickDepositPromo();
     if (stocks > 0) {
       final mu = c.stockReturn / 100 / 12;
       final sigma = (c.stockVolatility / 100) / math.sqrt(12);
@@ -1602,6 +1808,10 @@ class GameState {
         }
       }
     }
+
+    // 5b. Возврат долга другом и восстановление оклада после временного снижения.
+    _settleFriendLoan();
+    _tickPayCut();
 
     // 6. Статистика качества решений (как в классике).
     final netFlow = incomeReceived - expenses - premiums - subs - totalInterest;
@@ -1771,15 +1981,89 @@ class GameState {
   }
 
   // ---------- Случайные события ----------
+  /// Доступные сейчас события колоды: страна + режим + условие available по состоянию.
+  List<GameEvent> availableEvents() =>
+      buildEventDeck(this).where((e) => e.available == null || e.available!(this)).toList();
+
+  double _toneWeight(EventTone tone) => switch (tone) {
+        EventTone.positive => Balance.eventWeightPositive,
+        EventTone.negative => Balance.eventWeightNegative,
+        EventTone.choice => Balance.eventWeightChoice,
+      };
+
+  bool _onEventCooldown(GameEvent e) {
+    final c = e.cooldown >= 0 ? e.cooldown : Balance.eventCooldown;
+    if (c <= 0 || _recentEvents.isEmpty) return false;
+    final from = math.max(0, _recentEvents.length - c);
+    return _recentEvents.sublist(from).contains(e.id);
+  }
+
+  /// Розыгрыш события: доступные карточки → кулдаун → запрет двух тяжёлых подряд →
+  /// категория по весам (positive/negative/choice) → взвешенный выбор внутри категории.
   GameEvent? drawEvent() {
-    final deck = buildEventDeck(this);
-    final fresh = deck.where((e) => !_recentEvents.contains(e.id)).toList();
-    final pool = fresh.isNotEmpty ? fresh : deck;
-    if (pool.isEmpty) return null;
-    final ev = pool[rng.nextInt(pool.length)];
-    _recentEvents.add(ev.id);
-    if (_recentEvents.length > 6) _recentEvents.removeAt(0);
-    return ev;
+    final deck = availableEvents();
+    if (deck.isEmpty) return null;
+    var pool = deck.where((e) => !_onEventCooldown(e)).toList();
+    if (pool.isEmpty) pool = deck; // всё на кулдауне — разрешаем повтор
+    if (_heavyBlock > 0) {
+      final light = pool.where((e) => !e.heavy).toList();
+      if (light.isNotEmpty) pool = light;
+    }
+
+    // 1. Категория по весам (среди непустых категорий).
+    final byTone = <EventTone, List<GameEvent>>{};
+    for (final e in pool) {
+      byTone.putIfAbsent(e.tone, () => []).add(e);
+    }
+    final tones = byTone.keys.toList()..sort((a, b) => a.index.compareTo(b.index));
+    var toneTotal = 0.0;
+    for (final t in tones) {
+      toneTotal += math.max(0.0, _toneWeight(t));
+    }
+    final EventTone tone;
+    if (toneTotal <= 0) {
+      tone = tones.first;
+    } else {
+      var r = rng.nextDouble() * toneTotal;
+      var picked = tones.last;
+      for (final t in tones) {
+        r -= math.max(0.0, _toneWeight(t));
+        if (r <= 0) {
+          picked = t;
+          break;
+        }
+      }
+      tone = picked;
+    }
+
+    // 2. Взвешенный выбор внутри категории.
+    final candidates = byTone[tone]!;
+    var total = 0.0;
+    for (final e in candidates) {
+      total += math.max(0.0, e.weight);
+    }
+    var chosen = candidates.last;
+    if (total > 0) {
+      var r = rng.nextDouble() * total;
+      for (final e in candidates) {
+        r -= math.max(0.0, e.weight);
+        if (r <= 0) {
+          chosen = e;
+          break;
+        }
+      }
+    }
+
+    // 3. История и блокировка серии тяжёлых событий.
+    _recentEvents.add(chosen.id);
+    final keep = math.max(Balance.eventCooldown, 12);
+    if (_recentEvents.length > keep) _recentEvents.removeAt(0);
+    if (chosen.heavy) {
+      _heavyBlock = Balance.eventHeavyCooldown;
+    } else if (_heavyBlock > 0) {
+      _heavyBlock--;
+    }
+    return chosen;
   }
 
   GameEvent buildDoodadCard() {
