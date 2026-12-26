@@ -367,6 +367,10 @@ class _StockDialogState extends State<_StockDialog> {
                     ],
                   ),
                 ),
+                if (_steps < 1) ...[
+                  const SizedBox(height: 8),
+                  _notice('Выберите количество: нажмите «+» или сдвиньте ползунок вправо.', danger: true),
+                ],
                 if (g.actionsLeft <= 0) ...[
                   const SizedBox(height: 8),
                   _notice('Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.', danger: true),
@@ -530,6 +534,10 @@ class _GoldDialogState extends State<_GoldDialog> {
                     ],
                   ),
                 ),
+                if (_steps < 1) ...[
+                  const SizedBox(height: 8),
+                  _notice('Выберите сумму: нажмите «+» или сдвиньте ползунок вправо.', danger: true),
+                ],
                 if (g.actionsLeft <= 0) ...[
                   const SizedBox(height: 8),
                   _notice('Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.', danger: true),
@@ -626,14 +634,18 @@ class _BusinessCatalogDialogState extends State<_BusinessCatalogDialog> {
                 padding: const EdgeInsets.all(9),
                 child: Text(
                   'Прибыль показана чистой — после операционных расходов, до личных налогов. '
-                  'Наличные: ${fmtMoney(sym, g.cash)} · пассив бизнесов ≈ ${fmtMoney(sym, g.businessMonthlyExpected)}/мес. '
-                  'Каждый бизнес требует 1 действие и полной оплаты наличными.',
+                  'Наличные: ${fmtMoney(sym, g.cash)} · пассив бизнесов ≈ ${fmtMoney(sym, g.businessMonthlyExpected)}/мес.\n'
+                  'Каждый бизнес требует 1 действие и полной оплаты наличными; кнопка «КУПИТЬ» активна, когда хватает наличных и есть действие.',
                   style: kText(9.5, weight: FontWeight.w700, height: 1.4),
                 ),
               ),
               if (!g.businessAvailable) ...[
                 const SizedBox(height: 8),
                 _notice('В этой стране частный бизнес недоступен.'),
+              ],
+              if (g.actionsLeft <= 0) ...[
+                const SizedBox(height: 8),
+                _notice('Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.', danger: true),
               ],
               const SizedBox(height: 8),
               for (final kind in BusinessKind.values) _card(kind, sym),

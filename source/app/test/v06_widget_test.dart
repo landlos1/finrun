@@ -228,6 +228,7 @@ void main() {
     await tester.pump();
     expect(find.text('0 шт · ${fmtMoney(sym, 0)}'), findsOneWidget);
     expect(tester.widget<HardButton>(find.byType(HardButton)).onPressed, isNull, reason: 'нельзя купить 0 акций');
+    expect(find.textContaining('Выберите количество'), findsOneWidget, reason: 'неактивная кнопка объясняет причину');
 
     // Выбираем «+» ×3 (3 шт) и покупаем.
     for (var i = 0; i < 3; i++) {
