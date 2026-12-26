@@ -113,6 +113,12 @@ class GameEvent {
   /// недоступные события не участвуют в розыгрыше и не занимают место в колоде.
   final bool Function(GameState g)? available;
 
+  /// Условие доступности словами — для карточки события и каталога docs/events.md.
+  final String? requires;
+
+  /// Понятие финансовой грамотности, которое объясняет событие (для карточки и каталога).
+  final String? concept;
+
   const GameEvent({
     required this.id,
     required this.title,
@@ -123,6 +129,8 @@ class GameEvent {
     this.heavy = false,
     this.cooldown = -1,
     this.available,
+    this.requires,
+    this.concept,
   });
 }
 
@@ -149,17 +157,26 @@ const int kMonthsTarget = 24;
 /// [startingSkills] — стартовое распределение навыков (например, {Skill.career: 1.5}).
 /// Шаг — [Balance.startSkillStep] (0.5), суммарно не более
 /// [Balance.startSkillPoints] × [Balance.startSkillStep] (20 очков = 10.0 уровней).
+/// [genderAdjust] — игровое допущение о гендерных поправках рынка труда (оклад,
+/// карьерный рост, порог переговоров). false — нейтральный режим: поправки не
+/// применяются (оклад и рост ×1.00, порог 6.0, расходы = β × базовый оклад страны).
 GameState newGame(Country country,
         {Gender gender = Gender.male,
         int? seed,
         bool expanded = false,
-        Map<Skill, double>? startingSkills}) =>
-    GameState._(country, gender, seed ?? 42, expanded, startingSkills ?? const {});
+        Map<Skill, double>? startingSkills,
+        bool genderAdjust = true,
+        bool coach = true}) =>
+    GameState._(country, gender, seed ?? 42, expanded, startingSkills ?? const {}, genderAdjust, coach);
 
 class GameState {
   final Country c;
   final Gender gender;
   final int seed;
+  final bool genderAdjust;
+
+  /// Режим обучения: подсказки, пояснения и «чему учит» на карточках событий.
+  final bool coach;
   final math.Random rng;
   int monthsTarget = Balance.monthsTarget;
 
@@ -303,6 +320,87 @@ class GameState {
   final List<String> _recentEvents = [];
   int _heavyBlock = 0; // сколько следующих розыгрышей не выдавать тяжёлые события
 
+  // ---------- События: статистика и учёт разовых поступлений (v0.5) ----------
+  /// Сколько раз выпадала каждая категория событий (для тестов и debug-строки).
+  final Map<EventTone, int> eventToneCounts = {};
+  final List<EventTone> _recentTones = [];
+
+  // Текущий месяц (до закрытия получки).
+  double _oneOffMonth = 0; // разовые доходы после налогов
+  double _loanReturnMonth = 0; // возвраты выданных долгов (не доход)
+  double _insuranceCoveredMonth = 0; // покрыто полисом (expanded)
+  final Map<String, double> _oneOffByKind = {};
+
+  // Последний закрытый месяц — для отчёта (P&L).
+  double lastWindfallIncome = 0;
+  double lastLoanReturns = 0;
+  double lastInsuranceCovered = 0;
+  double lastCashAfterPayday = 0;
+  Map<String, double> lastWindfallByKind = {};
+
+  double get windfallMonth => _oneOffMonth;
+  double get loanReturnMonth => _loanReturnMonth;
+  double get insuranceCoveredMonth => _insuranceCoveredMonth;
+  Map<String, double> get windfallByKindMonth => Map.unmodifiable(_oneOffByKind);
+
+  /// Единое правило разовых поступлений из событий: сумма уже после налогов,
+  /// сразу на наличные; не входит в оклад, пассивный доход и цель свободы.
+  /// [kind]: work (подработка/премия/бонус), dividends, rent, business, other —
+  /// разовый доход месяца; loan_return — возврат выданного долга (не доход).
+  void creditOneOff(double amount, {required String kind, String? reason}) {
+    if (amount <= 0.01) return;
+    cash += amount;
+    if (kind == 'loan_return') {
+      _loanReturnMonth += amount;
+      log.add(GameLogEntry(month, 'Возврат долга${reason != null ? ' ($reason)' : ''}: +${fmtUsd(amount)} (не доход).', 'income'));
+      return;
+    }
+    _oneOffMonth += amount;
+    _oneOffByKind[kind] = (_oneOffByKind[kind] ?? 0) + amount;
+    log.add(GameLogEntry(month,
+        'Разовый доход (${_oneOffKindRu(kind)})${reason != null ? ' — $reason' : ''}: +${fmtUsd(amount)} после налогов (в пассив и цель свободы не входит).',
+        'income'));
+  }
+
+  static String _oneOffKindRu(String kind) => switch (kind) {
+        'work' => 'работа',
+        'dividends' => 'дивиденды',
+        'rent' => 'аренда',
+        'business' => 'бизнес',
+        'loan_return' => 'возврат долга',
+        _ => 'прочее',
+      };
+
+  /// Перенести накопленные разовые поступления месяца в поля отчёта и обнулить счётчики.
+  void _closeMonthFlows() {
+    lastWindfallIncome = _oneOffMonth;
+    lastLoanReturns = _loanReturnMonth;
+    lastInsuranceCovered = _insuranceCoveredMonth;
+    lastWindfallByKind = Map<String, double>.from(_oneOffByKind);
+    lastCashAfterPayday = cash;
+    _oneOffMonth = 0;
+    _loanReturnMonth = 0;
+    _insuranceCoveredMonth = 0;
+    _oneOffByKind.clear();
+  }
+
+  /// Проигрыш мошенникам: списывается доля [share] ТОЛЬКО с наличных и вклада
+  /// (акции, золото и долг не затрагиваются). Возвращает списанную сумму.
+  double loseToScam(double share, {String reason = 'мошенники'}) {
+    if (share <= 0) return 0;
+    final fromCash = cash * share;
+    final fromDeposit = deposit * share;
+    cash -= fromCash;
+    deposit -= fromDeposit;
+    final total = fromCash + fromDeposit;
+    if (total > 0.01) {
+      log.add(GameLogEntry(month,
+          'Мошенники ($reason): списано ${fmtUsd(total)} — ${(share * 100).round()}% наличных (${fmtUsd(fromCash)}) и вклада (${fmtUsd(fromDeposit)}). Акции и золото не тронуты.',
+          'expense'));
+    }
+    return total;
+  }
+
   // Доска
   int boardPos = 0;
   int? lastDice;
@@ -315,7 +413,8 @@ class GameState {
   int badDecisions = 0;
   int studyCount = 0;
 
-  GameState._(this.c, this.gender, this.seed, this.expanded, Map<Skill, double> startingSkills) : rng = math.Random(seed) {
+  GameState._(this.c, this.gender, this.seed, this.expanded, Map<Skill, double> startingSkills, this.genderAdjust, this.coach)
+      : rng = math.Random(seed) {
     cash = c.startingCash;
     consumerDebt = c.startingDebt;
     monthlyIncome = c.netIncome * genderIncomeFactor;
@@ -336,7 +435,7 @@ class GameState {
     actionsLeft = Balance.actionsPerMonth;
     final gapNote = gender == Gender.female && genderIncomeFactor < 0.999
         ? ' Гендерная поправка к стартовому окладу: −${((1 - genderIncomeFactor) * 100).round()}% (равенство в стране ${c.genderEquality.round()}%); расходы привязаны к окладу (β = ${(monthlyExpenses / monthlyIncome).toStringAsFixed(2)}).'
-        : '';
+        : (!genderAdjust ? ' Нейтральный режим: гендерные поправки рынка труда отключены.' : '');
     final skillNote = _startingSkillPointsSpent > 0
         ? ' Стартовые навыки ($_startingSkillPointsSpent из ${Balance.startSkillPoints} очков): ${[
             for (final s in Skill.values)
@@ -382,20 +481,22 @@ class GameState {
 
   /// Множитель стартового оклада: у мужчин 1.0; у женщин
   /// femaleIncomeBase + femaleIncomeEqualityShare × равенство/100 (0.72 + 0.28 × E/100).
-  double get genderIncomeFactor => gender == Gender.male
+  /// В нейтральном режиме (genderAdjust = false) поправка не применяется — ×1.00.
+  double get genderIncomeFactor => gender == Gender.male || !genderAdjust
       ? 1.0
       : Balance.femaleIncomeBase + Balance.femaleIncomeEqualityShare * c.genderEquality / 100;
 
   /// Множитель карьерного роста (годовой пересмотр зарплаты):
   /// у мужчин 1.0; у женщин femaleCareerBase + femaleCareerEqualityShare × равенство/100.
-  double get genderCareerFactor => gender == Gender.male
+  double get genderCareerFactor => gender == Gender.male || !genderAdjust
       ? 1.0
       : Balance.femaleCareerBase + Balance.femaleCareerEqualityShare * c.genderEquality / 100;
 
   /// Порог навыков (среднее «карьера + харизма», 0…10) для переговоров о повышении:
-  /// 6.0 у мужчин; у женщин выше на genderNegotiationPenalty × гендерный разрыв страны.
+  /// 6.0 у мужчин; у женщин выше на genderNegotiationPenalty × гендерный разрыв страны
+  /// (в нейтральном режиме — 6.0 для всех).
   double get negotiateThreshold =>
-      Balance.negotiationBaseThreshold + (gender == Gender.female ? genderGap * Balance.genderNegotiationPenalty : 0.0);
+      Balance.negotiationBaseThreshold + (gender == Gender.female && genderAdjust ? genderGap * Balance.genderNegotiationPenalty : 0.0);
 
   // ---------- Налоги ----------
   double get _baseTaxRate => (c.taxRate / 100).clamp(0.0, 1.0).toDouble();
@@ -873,7 +974,9 @@ class GameState {
     friendLoan = 0;
     if (skills[Skill.network]! >= Balance.friendReturnNetwork) {
       cash += amount;
-      log.add(GameLogEntry(month, 'Друг вернул долг ${fmtUsd(amount)} (Связи ${skills[Skill.network]!.toStringAsFixed(1)} ≥ ${Balance.friendReturnNetwork}).', 'income'));
+      _loanReturnMonth += amount;
+      log.add(GameLogEntry(month,
+          'Друг вернул долг ${fmtUsd(amount)} (Связи ${skills[Skill.network]!.toStringAsFixed(1)} ≥ ${Balance.friendReturnNetwork}) — возврат своих денег, не доход.', 'income'));
     } else {
       log.add(GameLogEntry(month, 'Друг не смог вернуть долг ${fmtUsd(amount)} (Связи ${skills[Skill.network]!.toStringAsFixed(1)} < ${Balance.friendReturnNetwork}).', 'expense'));
     }
@@ -1141,6 +1244,7 @@ class GameState {
         'income'));
     _settleFriendLoan();
     _tickPayCut();
+    _closeMonthFlows();
     _checkEnd();
   }
 
@@ -1591,6 +1695,7 @@ class GameState {
     cash -= paid;
     final toBills = net - paid;
     if (toBills > 0.01) unpaidBills += toBills;
+    if (covered > 0.01) _insuranceCoveredMonth += covered;
     addStress(Balance.arrearsStress, reason: 'страховой случай');
     log.add(GameLogEntry(
         month,
@@ -1812,6 +1917,7 @@ class GameState {
     // 5b. Возврат долга другом и восстановление оклада после временного снижения.
     _settleFriendLoan();
     _tickPayCut();
+    _closeMonthFlows();
 
     // 6. Статистика качества решений (как в классике).
     final netFlow = incomeReceived - expenses - premiums - subs - totalInterest;
@@ -1985,11 +2091,15 @@ class GameState {
   List<GameEvent> availableEvents() =>
       buildEventDeck(this).where((e) => e.available == null || e.available!(this)).toList();
 
-  double _toneWeight(EventTone tone) => switch (tone) {
-        EventTone.positive => Balance.eventWeightPositive,
-        EventTone.negative => Balance.eventWeightNegative,
-        EventTone.choice => Balance.eventWeightChoice,
-      };
+  /// Вес категории событий для сложности страны (tier 1–4): balance.json → events.toneWeights.
+  double _toneWeight(EventTone tone) {
+    final i = (c.tier - 1).clamp(0, Balance.eventToneWeightPositive.length - 1);
+    return switch (tone) {
+      EventTone.positive => Balance.eventToneWeightPositive[i],
+      EventTone.negative => Balance.eventToneWeightNegative[i],
+      EventTone.choice => Balance.eventToneWeightChoice[i],
+    };
+  }
 
   bool _onEventCooldown(GameEvent e) {
     final c = e.cooldown >= 0 ? e.cooldown : Balance.eventCooldown;
@@ -1999,18 +2109,39 @@ class GameState {
   }
 
   /// Розыгрыш события: доступные карточки → кулдаун → запрет двух тяжёлых подряд →
-  /// категория по весам (positive/negative/choice) → взвешенный выбор внутри категории.
+  /// лимит серии негативных подряд → категория по весам сложности →
+  /// взвешенный выбор внутри категории. Счётчики категорий — в [eventToneCounts].
   GameEvent? drawEvent() {
     final deck = availableEvents();
     if (deck.isEmpty) return null;
     var pool = deck.where((e) => !_onEventCooldown(e)).toList();
-    if (pool.isEmpty) pool = deck; // всё на кулдауне — разрешаем повтор
+    if (pool.isEmpty) {
+      // Все карточки на кулдауне: берём те, что выпадали давнее всего (а не любые подряд).
+      int lastIndex(GameEvent e) => _recentEvents.lastIndexOf(e.id);
+      var oldest = 1 << 30;
+      for (final e in deck) {
+        final idx = lastIndex(e);
+        if (idx < oldest) oldest = idx;
+      }
+      pool = deck.where((e) => lastIndex(e) == oldest).toList();
+    }
     if (_heavyBlock > 0) {
       final light = pool.where((e) => !e.heavy).toList();
       if (light.isNotEmpty) pool = light;
     }
+    // Лимит серии негативных событий: после N негативных подряд не выдаём негативное,
+    // если в пуле есть альтернативы.
+    if (Balance.eventNegativeRunLimit > 0 && pool.any((e) => e.tone != EventTone.negative)) {
+      var negativeRun = 0;
+      for (var i = _recentTones.length - 1; i >= 0 && _recentTones[i] == EventTone.negative; i--) {
+        negativeRun++;
+      }
+      if (negativeRun >= Balance.eventNegativeRunLimit) {
+        pool = pool.where((e) => e.tone != EventTone.negative).toList();
+      }
+    }
 
-    // 1. Категория по весам (среди непустых категорий).
+    // 1. Категория по весам сложности (среди непустых категорий).
     final byTone = <EventTone, List<GameEvent>>{};
     for (final e in pool) {
       byTone.putIfAbsent(e.tone, () => []).add(e);
@@ -2054,10 +2185,13 @@ class GameState {
       }
     }
 
-    // 3. История и блокировка серии тяжёлых событий.
+    // 3. История, счётчики и блокировка серий.
     _recentEvents.add(chosen.id);
     final keep = math.max(Balance.eventCooldown, 12);
     if (_recentEvents.length > keep) _recentEvents.removeAt(0);
+    _recentTones.add(chosen.tone);
+    if (_recentTones.length > 12) _recentTones.removeAt(0);
+    eventToneCounts[chosen.tone] = (eventToneCounts[chosen.tone] ?? 0) + 1;
     if (chosen.heavy) {
       _heavyBlock = Balance.eventHeavyCooldown;
     } else if (_heavyBlock > 0) {
@@ -2066,25 +2200,49 @@ class GameState {
     return chosen;
   }
 
+  /// Debug-строка фактической частоты категорий событий: «+36% · −30% · выбор 34% (n=25)».
+  String eventToneStatsText() {
+    final total = eventToneCounts.values.fold<int>(0, (a, b) => a + b);
+    if (total == 0) return 'событий пока не было';
+    String pct(EventTone t) => '${((eventToneCounts[t] ?? 0) * 100 / total).round()}%';
+    return 'категории событий: +${pct(EventTone.positive)} · −${pct(EventTone.negative)} · выбор ${pct(EventTone.choice)} (n=$total)';
+  }
+
   GameEvent buildDoodadCard() {
     final cost = monthlyIncome * (0.06 + rng.nextDouble() * 0.06);
     final discipline = skills[Skill.discipline]!;
     final resist = discipline >= Balance.doodadResistThreshold;
+    final canCash = cash + 1e-6 >= cost;
     return GameEvent(
       id: 'doodad',
       title: 'Импульсивная покупка',
-      text: 'Хочется потратить ${fmtUsd(cost)} на то, без чего можно обойтись. Дисциплина ${discipline.toStringAsFixed(1)} из 10 — это испытание.',
+      text: 'Хочется потратить ${fmtUsd(cost)} на то, без чего можно обойтись. Дисциплина ${discipline.toStringAsFixed(1)} из 10 — это испытание. '
+          'Оплата только явная: наличными, если хватает, иначе — в рассрочку (+15%); активы автоматически не продаются.',
       choices: [
-        EventChoice(
-          'Купить сейчас (${fmtUsd(cost)})',
-          (g) {
-            g.spend(cost, reason: 'импульсивная покупка');
-            g.skills[Skill.discipline] = math.max(0, g.skills[Skill.discipline]! - 0.2);
-            g.addStress(2, reason: 'импульсивная покупка');
-            g.badDecisions++;
-          },
-          result: 'Импульсивная трата ${fmtUsd(cost)}.',
-        ),
+        if (canCash)
+          EventChoice(
+            'Купить сейчас наличными (${fmtUsd(cost)})',
+            (g) {
+              g.payFromCash(cost, reason: 'импульсивная покупка');
+              g.skills[Skill.discipline] = math.max(0, g.skills[Skill.discipline]! - 0.2);
+              g.addStress(2, reason: 'импульсивная покупка');
+              g.badDecisions++;
+            },
+            hint: 'Только наличные · Дисциплина −0.2 · стресс +2',
+            result: 'Импульсивная трата ${fmtUsd(cost)} наличными.',
+          )
+        else
+          EventChoice(
+            'Купить в рассрочку (+15%)',
+            (g) {
+              g.consumerDebt += cost * 1.15;
+              g.skills[Skill.discipline] = math.max(0, g.skills[Skill.discipline]! - 0.2);
+              g.addStress(3, reason: 'импульсивная покупка в долг');
+              g.badDecisions++;
+            },
+            hint: 'Наличных не хватает · долг ${fmtUsd(cost * 1.15)} · Дисциплина −0.2 · стресс +3',
+            result: 'Импульсивная покупка в рассрочку: долг +${fmtUsd(cost * 1.15)}.',
+          ),
         EventChoice(
           resist
               ? 'Устоять (дисциплина ≥ ${Balance.doodadResistThreshold.toStringAsFixed(1)} — легко)'
@@ -2094,6 +2252,7 @@ class GameState {
             g.addStress(-1, reason: 'самоконтроль');
             g.goodDecisions++;
           },
+          hint: 'Без трат · Дисциплина ${resist ? '+0.1' : '+0.2'} · стресс −1',
           result: 'Устоял перед импульсом.',
         ),
       ],

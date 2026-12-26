@@ -59,6 +59,7 @@ class Balance {
   static const double saleSpreadRentalPct = 10.0;
   static const double saleSpreadBusinessPct = 15.0;
   static const double depositWithdrawPenaltyPct = 1.0;
+  static const double depositBonusCapPct = 4.0;
   static const double charityShareIncome = 0.15;
   static const int charityCooldownMonths = 6;
   static const double charityCharisma = 0.1;
@@ -94,9 +95,10 @@ class Balance {
   static const int freedomFloor = 85;
   static const int eventCooldown = 6;
   static const int eventHeavyCooldown = 1;
-  static const double eventWeightPositive = 0.34;
-  static const double eventWeightNegative = 0.33;
-  static const double eventWeightChoice = 0.33;
+  static const int eventNegativeRunLimit = 2;
+  static const List<double> eventToneWeightPositive = [0.36, 0.34, 0.3, 0.27];
+  static const List<double> eventToneWeightNegative = [0.3, 0.33, 0.38, 0.46];
+  static const List<double> eventToneWeightChoice = [0.34, 0.33, 0.32, 0.27];
   static const double scamLossShare = 0.15;
   static const double friendLoanShare = 0.1;
   static const double friendReturnNetwork = 4.5;
@@ -108,6 +110,12 @@ class Balance {
   static const double depositFeeShare = 0.01;
   static const double payCutPct = 15.0;
   static const int payCutMonths = 2;
+  static const double payCutKeepCareer = 5.0;
+  static const double jobBonusBaseShare = 0.15;
+  static const double jobBonusPerCareer = 0.02;
+  static const double jobBonusMinCareer = 2.0;
+  static const double pyramidInvestIncomeShare = 0.3;
+  static const double pyramidRecognizeLiteracy = 6.0;
   static const double stockDropMinPct = 6.0;
   static const double stockDropMaxPct = 16.0;
   static const int rulesetVersion = 3;

@@ -378,16 +378,17 @@ void main() {
     expect(classicDeck.any((e) => e.id == 'x_home' || e.id == 'x_auto' || e.id == 'x_life'), isFalse);
     expect(classicDeck.firstWhere((e) => e.id == 'g_medical').choices.first.label, contains('Оплатить лечение наличными'));
 
-    // CHE, expanded, без жилья, авто и полисов: доступны медицина и x_life,
-    // а x_home и x_auto не занимают место в колоде.
+    // CHE, expanded, арендатор без авто и полисов: доступны медицина, x_life и x_home
+    // (затопить соседей может и арендатор), а x_auto нет — автомобиля нет.
     final g = newGame(byIso('CHE'), seed: 1, expanded: true);
     g.cash = 50000;
     final avail = g.availableEvents().map((e) => e.id).toSet();
-    expect(avail.containsAll(['g_medical', 'x_life']), isTrue);
-    expect(avail.contains('x_home'), isFalse, reason: 'нет жилья и полиса «Жильё»');
+    expect(avail.containsAll(['g_medical', 'x_life', 'x_home']), isTrue);
     expect(avail.contains('x_auto'), isFalse, reason: 'нет автомобиля');
+    final tenantHome = g.availableEvents().firstWhere((e) => e.id == 'x_home');
+    expect(tenantHome.text, contains('Затопили соседей'), reason: 'у арендатора свой текст протечки');
 
-    // С полисом «Жильё» x_home становится доступен; с автомобилем — x_auto.
+    // С автомобилем появляется x_auto; с полисом «Жильё» x_home остаётся доступным.
     final gIns = newGame(byIso('CHE'), seed: 1, expanded: true);
     gIns.cash = 50000;
     expect(gIns.toggleInsurance(InsuranceKind.home), isTrue);

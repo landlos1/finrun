@@ -191,14 +191,18 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                     const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        _statMini('ДОХОД', fmtThousands(c.netIncome), InkColors.green),
-                        const SizedBox(width: 12),
-                        _statMini('РАСХОД', fmtThousands(c.essentialExpenses), InkColors.red2),
-                        const SizedBox(width: 12),
-                        _statMini('ИНФЛ.', '${c.inflation.toStringAsFixed(1)}%', InkColors.ink),
-                      ],
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        children: [
+                          _statMini('ДОХОД', fmtThousands(c.netIncome), InkColors.green),
+                          const SizedBox(width: 12),
+                          _statMini('РАСХОД', fmtThousands(c.essentialExpenses), InkColors.red2),
+                          const SizedBox(width: 12),
+                          _statMini('ИНФЛ.', '${c.inflation.toStringAsFixed(1)}%', InkColors.ink),
+                        ],
+                      ),
                     ),
                   ],
                 ),

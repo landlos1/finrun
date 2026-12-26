@@ -19,6 +19,12 @@ class _CharacterScreenState extends State<CharacterScreen> {
   bool _isWoman = false;
   bool _expanded = false;
 
+  /// Игровое допущение: поправки рынка труда по полу (оклад, рост, переговоры).
+  bool _genderAdjust = true;
+
+  /// Режим обучения: подсказки, пояснения и «чему учит» на карточках событий.
+  bool _coach = true;
+
   /// Стартовые навыки: сколько очков вложено в каждый (1 очко = startSkillStep).
   final Map<Skill, int> _startPts = {for (final s in Skill.values) s: 0};
 
@@ -37,8 +43,55 @@ class _CharacterScreenState extends State<CharacterScreen> {
         gender: gender,
         expanded: _expanded,
         startingSkills: startingSkills,
+        genderAdjust: _genderAdjust,
+        coach: _coach,
       ),
     ));
+  }
+
+  /// Компактная карточка-переключатель (как «Расширенные финансы»).
+  Widget _toggleCard({required String title, required String subtitle, required bool value, required VoidCallback onTap}) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: HardBox(
+        color: value ? const Color(0xFFE9F2D9) : InkColors.cream,
+        radius: 12,
+        border: 3,
+        shadow: kShadowMd,
+        padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: rText(11, ls: 1.2)),
+                  const SizedBox(height: 3),
+                  Text(subtitle, style: kText(9.5, weight: FontWeight.w700, color: const Color(0xFF6B5C3E), height: 1.35)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              width: 54,
+              height: 28,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: value ? InkColors.teal : InkColors.offBg,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: InkColors.ink, width: 2.5),
+                boxShadow: value ? kShadowXs : null,
+              ),
+              child: Text(
+                value ? 'ВКЛ' : 'ВЫКЛ',
+                style: rText(9, color: value ? Colors.white : const Color(0xFF6B5C3E), ls: 0.4, height: 1.0),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// Карточка стартового распределения навыков: 20 очков, 1 очко = +0.5 навыка.
@@ -162,7 +215,7 @@ class _CharacterScreenState extends State<CharacterScreen> {
   @override
   Widget build(BuildContext context) {
     final c = widget.country;
-    final probe = newGame(c, gender: _isWoman ? Gender.female : Gender.male);
+    final probe = newGame(c, gender: _isWoman ? Gender.female : Gender.male, genderAdjust: _genderAdjust);
     final pay = probe.genderIncomeFactor;
     final growth = probe.genderCareerFactor;
     final threshold = probe.negotiateThreshold;
@@ -277,6 +330,13 @@ class _CharacterScreenState extends State<CharacterScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 10),
+                _toggleCard(
+                  title: 'РЕЖИМ ОБУЧЕНИЯ · ПОДСКАЗКИ',
+                  subtitle: 'Пояснения, суммы и «чему учит» на карточках событий. Выкл — самостоятельная игра без подсказок.',
+                  value: _coach,
+                  onTap: () => setState(() => _coach = !_coach),
+                ),
                 const SizedBox(height: 12),
                 Row(
                   children: [
@@ -315,32 +375,41 @@ class _CharacterScreenState extends State<CharacterScreen> {
                       _ImpactRow(
                         'Стартовый оклад',
                         _isWoman ? '×${pay.toStringAsFixed(2)} (${payDelta >= 0 ? '+' : '−'}${payDelta.abs()}%)' : '×1.00',
-                        _isWoman,
+                        _isWoman && _genderAdjust,
                       ),
                       _ImpactRow(
                         'Карьерный рост (раз в 12 получок)',
                         _isWoman ? '×${growth.toStringAsFixed(2)}' : '×1.00',
-                        _isWoman,
+                        _isWoman && _genderAdjust,
                       ),
                       _ImpactRow(
                         'Порог переговоров (+12%)',
                         threshold.toStringAsFixed(1),
-                        _isWoman,
+                        _isWoman && _genderAdjust,
                       ),
                       _ImpactRow(
                         'Расходы на старте (β × оклад)',
-                        _isWoman ? '×${pay.toStringAsFixed(2)}' : '×1.00',
+                        _isWoman && _genderAdjust ? '×${pay.toStringAsFixed(2)}' : '×1.00',
                         false,
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        _isWoman
-                            ? 'Чем ниже равенство в стране, тем меньше стартовый оклад и медленнее рост; порог переговоров выше. Обязательные расходы считаются как β страны × ваш оклад, поэтому стартовый поток остаётся положительным.'
-                            : 'Поправок нет: оклад ×1.00, рост ×1.00, порог 6.0. Обязательные расходы = β страны × оклад.',
+                        !_genderAdjust
+                            ? 'Нейтральный режим: поправки рынка труда по полу отключены — оклад ×1.00, рост ×1.00, порог 6.0 для всех.'
+                            : _isWoman
+                                ? 'Игровое допущение (оценка WEF): чем ниже равенство в стране, тем меньше стартовый оклад и медленнее рост; порог переговоров выше. Обязательные расходы = β страны × ваш оклад, поэтому стартовый поток остаётся положительным.'
+                                : 'Поправок нет: оклад ×1.00, рост ×1.00, порог 6.0. Обязательные расходы = β страны × оклад.',
                         style: uText(12.5),
                       ),
                     ],
                   ),
+                ),
+                const SizedBox(height: 10),
+                _toggleCard(
+                  title: 'ПОПРАВКИ РЫНКА ТРУДА ПО ПОЛУ',
+                  subtitle: 'Игровое допущение, а не врождённые различия: при выкл. женщина и мужчина стартуют с одинаковым окладом и ростом.',
+                  value: _genderAdjust,
+                  onTap: () => setState(() => _genderAdjust = !_genderAdjust),
                 ),
                 const SizedBox(height: 12),
                 _skillsCard(),

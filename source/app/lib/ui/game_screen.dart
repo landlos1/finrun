@@ -21,12 +21,16 @@ class GameScreen extends StatefulWidget {
   final Gender gender;
   final bool expanded;
   final Map<Skill, double>? startingSkills;
+  final bool genderAdjust;
+  final bool coach;
   const GameScreen({
     super.key,
     required this.country,
     this.gender = Gender.male,
     this.expanded = false,
     this.startingSkills,
+    this.genderAdjust = true,
+    this.coach = true,
   });
 
   @override
@@ -54,7 +58,14 @@ class _GameScreenState extends State<GameScreen> {
   @override
   void initState() {
     super.initState();
-    g = newGame(widget.country, gender: widget.gender, expanded: widget.expanded, startingSkills: widget.startingSkills);
+    g = newGame(
+      widget.country,
+      gender: widget.gender,
+      expanded: widget.expanded,
+      startingSkills: widget.startingSkills,
+      genderAdjust: widget.genderAdjust,
+      coach: widget.coach,
+    );
     _tokenPos = g.boardPos;
   }
 
@@ -1208,6 +1219,12 @@ class _GameScreenState extends State<GameScreen> {
           Row(
             children: [
               Expanded(child: Text('ДНЕВНИК РЕШЕНИЙ', style: rText(15, ls: 1.2))),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => showGlossaryDialog(context),
+                child: Text('СЛОВАРЬ', style: rText(9, color: InkColors.red2, ls: 0.8)),
+              ),
+              const SizedBox(width: 10),
               Text('мес ${g.month}', style: mText(10, color: InkColors.gold2)),
             ],
           ),
@@ -1257,6 +1274,26 @@ class _GameScreenState extends State<GameScreen> {
                 ),
               ),
             ),
+          const SizedBox(height: 4),
+          HardBox(
+            color: InkColors.cream,
+            radius: 8,
+            border: 2.5,
+            shadow: kShadowSm,
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('СОБЫТИЯ: ${g.eventToneStatsText().toUpperCase()}', style: kText(8.5, weight: FontWeight.w900, ls: 0.4, height: 1.35)),
+                const SizedBox(height: 2),
+                Text(
+                  'Частота категорий — факт по вашей партии (веса заданы по сложности страны в balance.json). '
+                  'Одноразовые доходы идут после налогов и видны в отчёте месяца.',
+                  style: kText(8.5, weight: FontWeight.w700, color: const Color(0xFF6B5C3E), height: 1.35),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -1326,6 +1363,19 @@ class _GameScreenState extends State<GameScreen> {
                                 Text(logText(g, card.title).toUpperCase(), style: rText(22, height: 1.05, ls: 0.3)),
                                 const SizedBox(height: 8),
                                 Text(logText(g, card.text), style: uText(14, color: const Color(0xFF2A2216))),
+                                if (g.coach && card.concept != null) ...[
+                                  const SizedBox(height: 8),
+                                  HardBox(
+                                    color: InkColors.cream,
+                                    radius: 8,
+                                    border: 2,
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                    child: Text(
+                                      'ЧЕМУ УЧИТ: ${logText(g, card.concept!).toUpperCase()}',
+                                      style: kText(9, weight: FontWeight.w900, ls: 0.4, height: 1.3),
+                                    ),
+                                  ),
+                                ],
                                 const SizedBox(height: 12),
                                 const DashedLine(),
                                 const SizedBox(height: 12),
@@ -1334,7 +1384,7 @@ class _GameScreenState extends State<GameScreen> {
                                     padding: const EdgeInsets.only(bottom: 8),
                                     child: _EventOption(
                                       label: logText(g, card.choices[i].label),
-                                      sub: card.choices[i].hint == null ? null : logText(g, card.choices[i].hint!),
+                                      sub: (!g.coach || card.choices[i].hint == null) ? null : logText(g, card.choices[i].hint!),
                                       best: i == 0,
                                       onTap: () {
                                         if (_rolling) return;
@@ -1342,6 +1392,8 @@ class _GameScreenState extends State<GameScreen> {
                                           g.resolveBoardCard(i);
                                           _tab = 0;
                                         });
+                                        // Короткий разбор итога выбора простым языком.
+                                        if (g.log.isNotEmpty) _showToast(logText(g, g.log.last.text));
                                       },
                                     ),
                                   ),

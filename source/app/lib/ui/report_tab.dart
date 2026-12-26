@@ -226,6 +226,15 @@ class ReportTab extends StatelessWidget {
     );
   }
 
+  String _windfallBreakdown(String sym) {
+    const names = {'work': 'работа', 'dividends': 'дивиденды', 'rent': 'аренда', 'business': 'бизнес', 'other': 'прочее'};
+    final parts = <String>[];
+    g.lastWindfallByKind.forEach((k, v) {
+      if (v > 0.01) parts.add('${names[k] ?? k} ${fmtMoney(sym, v)}');
+    });
+    return parts.isEmpty ? '' : ' (${parts.join(', ')})';
+  }
+
   Widget _monthCard(String sym) {
     final addon = ' − страховки ${fmtMoney(sym, g.insurancePremiumMonthly)} − подписки ${fmtMoney(sym, g.subscriptionMonthly)}';
     return HardBox(
@@ -244,7 +253,7 @@ class ReportTab extends StatelessWidget {
               'Отчёт появится после первой получки.',
               style: kText(10, weight: FontWeight.w800, height: 1.4),
             )
-          else
+          else ...[
             Text(
               'Месяц ${g.lastReportMonth}: доход ${fmtMoney(sym, g.lastIncome)} (оклад ${fmtMoney(sym, g.lastSalary)} + пассив ${fmtMoney(sym, g.lastPassive)}), '
               'начислено ${fmtMoney(sym, g.lastChargedCosts)} (расходы, страховки, подписки), процентов ${fmtMoney(sym, g.lastInterest)}.\n'
@@ -253,6 +262,15 @@ class ReportTab extends StatelessWidget {
               'автопереводы ${fmtMoney(sym, g.lastAutoTransfers)}.',
               style: kText(10, weight: FontWeight.w700, height: 1.4),
             ),
+            const SizedBox(height: 4),
+            Text(
+              'Разовые доходы (после налогов): ${fmtMoney(sym, g.lastWindfallIncome)}${_windfallBreakdown(sym)} · '
+              'возвраты долгов: ${fmtMoney(sym, g.lastLoanReturns)} · страховые выплаты: ${fmtMoney(sym, g.lastInsuranceCovered)}.\n'
+              'Наличные после получки: ${fmtMoney(sym, g.lastCashAfterPayday)} → сейчас ${fmtMoney(sym, g.cash)} '
+              '(${fmtSignedMoney(sym, g.cash - g.lastCashAfterPayday)} — события, сделки, покупки и продажи активов).',
+              style: kText(9.5, weight: FontWeight.w700, color: const Color(0xFF6B5C3E), height: 1.4),
+            ),
+          ],
           const SizedBox(height: 6),
           Text(
             'Сейчас: оклад ${fmtMoney(sym, g.monthlyIncome)} + пассив ${fmtMoney(sym, g.passiveIncome)} − расходы ${fmtMoney(sym, g.monthlyExpenses)}$addon '

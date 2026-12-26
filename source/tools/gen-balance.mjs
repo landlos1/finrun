@@ -1,7 +1,14 @@
 // Генерирует app/lib/data/balance_data.dart и docs/balance.js из data/balance.json.
+// Запуск: node tools/gen-balance.mjs [--check]
+//   --check — ничего не пишет, сверяет сгенерированное с файлами и выходит с кодом 1
+//   при расхождении (используется в тестах/CI: генерация не должна менять файлы).
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const raw = JSON.parse(fs.readFileSync('D:/dev/finrun/data/balance.json', 'utf8'));
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const check = process.argv.includes('--check');
+const raw = JSON.parse(fs.readFileSync(path.join(root, 'data/balance.json'), 'utf8'));
 
 // Плоский список констант: [dartName, type, value].
 const map = [
@@ -66,6 +73,7 @@ const map = [
   ['saleSpreadRentalPct', 'double', raw.assets.saleSpreadRentalPct],
   ['saleSpreadBusinessPct', 'double', raw.assets.saleSpreadBusinessPct],
   ['depositWithdrawPenaltyPct', 'double', raw.assets.depositWithdrawPenaltyPct],
+  ['depositBonusCapPct', 'double', raw.assets.depositBonusCapPct],
   ['charityShareIncome', 'double', raw.assets.charityShareIncome],
   ['charityCooldownMonths', 'int', raw.assets.charityCooldownMonths],
   ['charityCharisma', 'double', raw.assets.charityCharisma],
@@ -110,12 +118,13 @@ const map = [
   ['bankruptCap', 'int', raw.score.bankruptCap],
   ['freedomFloor', 'int', raw.score.freedomFloor],
 
-  // События: выбор, доступность, кулдауны и поведенческие константы (v0.4).
+  // События: выбор, доступность, кулдауны и поведенческие константы (v0.5).
   ['eventCooldown', 'int', raw.events.cooldown],
   ['eventHeavyCooldown', 'int', raw.events.heavyCooldown],
-  ['eventWeightPositive', 'double', raw.events.weightPositive],
-  ['eventWeightNegative', 'double', raw.events.weightNegative],
-  ['eventWeightChoice', 'double', raw.events.weightChoice],
+  ['eventNegativeRunLimit', 'int', raw.events.negativeRunLimit],
+  ['eventToneWeightPositive', 'List<double>', raw.events.toneWeights.map((t) => t.positive)],
+  ['eventToneWeightNegative', 'List<double>', raw.events.toneWeights.map((t) => t.negative)],
+  ['eventToneWeightChoice', 'List<double>', raw.events.toneWeights.map((t) => t.choice)],
   ['scamLossShare', 'double', raw.events.scamLossShare],
   ['friendLoanShare', 'double', raw.events.friendLoanShare],
   ['friendReturnNetwork', 'double', raw.events.friendReturnNetwork],
@@ -127,6 +136,12 @@ const map = [
   ['depositFeeShare', 'double', raw.events.depositFeeShare],
   ['payCutPct', 'double', raw.events.payCutPct],
   ['payCutMonths', 'int', raw.events.payCutMonths],
+  ['payCutKeepCareer', 'double', raw.events.payCutKeepCareer],
+  ['jobBonusBaseShare', 'double', raw.events.jobBonusBaseShare],
+  ['jobBonusPerCareer', 'double', raw.events.jobBonusPerCareer],
+  ['jobBonusMinCareer', 'double', raw.events.jobBonusMinCareer],
+  ['pyramidInvestIncomeShare', 'double', raw.events.pyramidInvestIncomeShare],
+  ['pyramidRecognizeLiteracy', 'double', raw.events.pyramidRecognizeLiteracy],
   ['stockDropMinPct', 'double', raw.events.stockDropMinPct],
   ['stockDropMaxPct', 'double', raw.events.stockDropMaxPct],
 
@@ -175,6 +190,26 @@ for (const [name, type, value] of map) {
 }
 flat.scoreWeights = raw.score.weights;
 
+// ---------- Проверка целостности: ни одна константа не потеряна и не равна undefined ----------
+for (const [name, type, value] of map) {
+  const isList = type.startsWith('List<');
+  const bad = isList
+    ? !Array.isArray(value) || value.some((x) => typeof x !== 'number' || !Number.isFinite(x))
+    : typeof value !== 'number' || !Number.isFinite(value);
+  if (bad) {
+    console.error('balance: некорректное или отсутствующее значение для константы ' + name + ' (' + type + ')');
+    process.exit(1);
+  }
+}
+const names = new Set();
+for (const [name] of map) {
+  if (names.has(name)) {
+    console.error('balance: дублируется константа ' + name);
+    process.exit(1);
+  }
+  names.add(name);
+}
+
 // ---------- Dart ----------
 const dartVal = (type, v) => {
   if (type === 'int') return String(Math.round(v));
@@ -194,10 +229,30 @@ for (const [name, type, value] of map) {
   dart += `  static const ${type} ${name} = ${dartVal(type, value)};\n`;
 }
 dart += '}\n';
-fs.writeFileSync('D:/dev/finrun/app/lib/data/balance_data.dart', dart);
 
 // ---------- JS для схемы ----------
 const js = `// GENERATED FILE — источник: data/balance.json (tools/gen-balance.mjs).\nwindow.FINRUN_BALANCE = ${JSON.stringify(flat, null, 2)};\n`;
-fs.writeFileSync('D:/dev/finrun/docs/balance.js', js);
 
-console.log('balance: written balance_data.dart (' + dart.length + ' chars) and docs/balance.js, constants:', map.length);
+const targets = [
+  [path.join(root, 'app/lib/data/balance_data.dart'), dart],
+  [path.join(root, 'docs/balance.js'), js],
+];
+
+if (check) {
+  let ok = true;
+  for (const [file, content] of targets) {
+    const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    if (current !== content) {
+      ok = false;
+      console.error('balance: OUT OF SYNC — ' + path.relative(root, file));
+    }
+  }
+  if (!ok) {
+    console.error('Запусти: node tools/gen-balance.mjs');
+    process.exit(1);
+  }
+  console.log('balance: OK — balance_data.dart и docs/balance.js соответствуют balance.json (' + map.length + ' констант)');
+} else {
+  for (const [file, content] of targets) fs.writeFileSync(file, content);
+  console.log('balance: written balance_data.dart (' + dart.length + ' chars) and docs/balance.js, constants:', map.length);
+}

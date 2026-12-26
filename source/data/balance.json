@@ -1,8 +1,8 @@
 {
   "meta": {
-    "version": "0.4",
+    "version": "0.5",
     "updatedAt": "2026-12-26",
-    "note": "Единый источник констант «ФинБег». Правка здесь → node tools/gen-balance.mjs → app/lib/data/balance_data.dart + docs/balance.js. Движок и схема читают одни и те же числа. Секция expansion — механики v3 (режим «Расширенные финансы», классика по умолчанию); секция events — выбор событий, кулдауны, доступность и поведенческие константы v0.4."
+    "note": "Единый источник констант «ФинБег». Правка здесь → node tools/gen-balance.mjs [--check] → app/lib/data/balance_data.dart + docs/balance.js. Движок и схема читают одни и те же числа. Секция expansion — механики v3 (режим «Расширенные финансы», классика по умолчанию); секция events — выбор событий, веса по сложности, кулдауны, доступность и поведенческие константы v0.5."
   },
   "time": {
     "monthsTarget": 24,
@@ -72,6 +72,7 @@
     "saleSpreadRentalPct": 10.0,
     "saleSpreadBusinessPct": 15.0,
     "depositWithdrawPenaltyPct": 1.0,
+    "depositBonusCapPct": 4.0,
     "charityShareIncome": 0.15,
     "charityCooldownMonths": 6,
     "charityCharisma": 0.1,
@@ -116,9 +117,13 @@
   "events": {
     "cooldown": 6,
     "heavyCooldown": 1,
-    "weightPositive": 0.34,
-    "weightNegative": 0.33,
-    "weightChoice": 0.33,
+    "negativeRunLimit": 2,
+    "toneWeights": [
+      { "positive": 0.36, "negative": 0.30, "choice": 0.34 },
+      { "positive": 0.34, "negative": 0.33, "choice": 0.33 },
+      { "positive": 0.30, "negative": 0.38, "choice": 0.32 },
+      { "positive": 0.27, "negative": 0.46, "choice": 0.27 }
+    ],
     "scamLossShare": 0.15,
     "friendLoanShare": 0.1,
     "friendReturnNetwork": 4.5,
@@ -130,6 +135,12 @@
     "depositFeeShare": 0.01,
     "payCutPct": 15.0,
     "payCutMonths": 2,
+    "payCutKeepCareer": 5.0,
+    "jobBonusBaseShare": 0.15,
+    "jobBonusPerCareer": 0.02,
+    "jobBonusMinCareer": 2.0,
+    "pyramidInvestIncomeShare": 0.3,
+    "pyramidRecognizeLiteracy": 6.0,
     "stockDropMinPct": 6.0,
     "stockDropMaxPct": 16.0
   },

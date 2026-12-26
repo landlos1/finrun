@@ -154,3 +154,76 @@ class _LoanDialogState extends State<_LoanDialog> {
     );
   }
 }
+
+// ---------- Словарь терминов (режим обучения) ----------
+
+Future<void> showGlossaryDialog(BuildContext context) {
+  const terms = <(String, String)>[
+    (
+      'Инфляция',
+      'Обесценивание денег: цены растут, на ту же сумму можно купить меньше. В игре доход индексируется на 0.7× инфляции с задержкой 2 мес., расходы — на 1.0×.'
+    ),
+    (
+      'Ликвидность',
+      'Насколько быстро актив превращается в наличные без потери стоимости. Наличные ликвидны, квартира и бизнес — нет; акции и золото продаются со спредом.'
+    ),
+    ('Спред', 'Разница между ценой покупки и продажи. В игре: акции 5%, золото/валюта 3%, досрочное снятие вклада 1%.'),
+    (
+      'Франшиза',
+      'Часть ущерба при страховом случае, которую платит сам застрахованный (5% оклада). Полис платит только сверх неё и не больше лимита (1 оклад).'
+    ),
+    (
+      'Долговая нагрузка (DTI)',
+      'Отношение долгов к доходу. Банк ограничивает DTI: 35% + 35% × (Связи+Харизма)/2 / 10. Ипотека проверяется отдельно через PTI ≤ 40%.'
+    ),
+    (
+      'Процентная ставка',
+      'Плата за пользование деньгами за год. Вклад приносит %, кредит и карта забирают; 32% годовых по карте — это ≈2.7% в месяц.'
+    ),
+    (
+      'Подушка безопасности',
+      'Запас наличных (и конверт «Подушка» в расширенном режиме) на 3–6 месяцев расходов: защищает от просрочек и вынужденных продаж активов.'
+    ),
+    (
+      'Диверсификация',
+      'Распределение денег между разными активами (вклад, акции, золото, недвижимость, бизнес), чтобы падение одного не обнулило капитал.'
+    ),
+  ];
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: InkColors.paper,
+      surfaceTintColor: Colors.transparent,
+      shape: _paperShape(),
+      title: Text('СЛОВАРЬ', style: rText(20, ls: 1.2)),
+      content: SizedBox(
+        width: 340,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (term, text) in terms)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 9),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(term.toUpperCase(), style: rText(11, ls: 0.6)),
+                      const SizedBox(height: 2),
+                      Text(text, style: kText(10, weight: FontWeight.w700, height: 1.4)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text('ЗАКРЫТЬ', style: kText(11, color: InkColors.red2, weight: FontWeight.w900, ls: 1.2)),
+        ),
+      ],
+    ),
+  );
+}

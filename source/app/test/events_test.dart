@@ -90,20 +90,52 @@ void main() {
   test('условия доступности: события не занимают колоду без объекта, актива или навыка', () {
     Set<String> avail(GameState g) => g.availableEvents().map((e) => e.id).toSet();
 
-    // USA expanded, старт: нет авто, жилья, активов и навыков.
+    // USA expanded, старт (арендатор без авто, активов и навыков):
+    // x_home доступен как жильцу, x_auto — нет; карточки активов скрыты.
     final g = newGame(byIso('USA'), seed: 1, expanded: true);
     var ids = avail(g);
     expect(ids.contains('x_auto'), isFalse);
-    expect(ids.contains('x_home'), isFalse);
+    expect(ids.contains('x_home'), isTrue, reason: 'арендатор тоже может затопить соседей');
     expect(ids.contains('x_life'), isTrue);
     expect(ids.contains('g_dividends'), isFalse);
     expect(ids.contains('g_stock_drop'), isFalse);
     expect(ids.contains('g_rent_repair'), isFalse);
+    expect(ids.contains('g_rent_vacancy'), isFalse);
     expect(ids.contains('g_business_contract'), isFalse);
     expect(ids.contains('g_business_breakdown'), isFalse);
     expect(ids.contains('g_deposit_promo'), isFalse);
     expect(ids.contains('g_deposit_fee'), isFalse);
+    expect(ids.contains('g_rent_vacancy'), isFalse);
     expect(ids.contains('g_job_bonus'), isFalse, reason: 'Карьера 0.0 < 2.0');
+    expect(ids.contains('x_policy_review'), isFalse, reason: 'нет активных полисов');
+
+    // Роли по жилью: арендатор / собственник своего жилья / арендодатель.
+    final tenant = newGame(byIso('USA'), seed: 1, expanded: true);
+    expect(tenant.ownsHome, isFalse);
+    expect(avail(tenant).contains('g_rent'), isTrue, reason: 'арендатору могут поднять аренду');
+    expect(avail(tenant).contains('x_home'), isTrue);
+    expect(avail(tenant).contains('g_rent_repair'), isFalse);
+    expect(avail(tenant).contains('g_landlord_good'), isFalse);
+
+    final owner = newGame(byIso('USA'), seed: 1, expanded: true)..ownsHome = true;
+    owner.homeValue = 50000;
+    expect(avail(owner).contains('g_rent'), isFalse, reason: 'собственник своего жилья не арендатор');
+    expect(avail(owner).contains('x_home'), isTrue, reason: 'протечка в своём жилье');
+    expect(avail(owner).contains('g_rent_repair'), isFalse);
+    expect(avail(owner).contains('g_landlord_good'), isFalse);
+    final ownerHome = owner.availableEvents().firstWhere((e) => e.id == 'x_home');
+    expect(ownerHome.text, contains('Прорвало трубу'));
+
+    final landlord = newGame(byIso('USA'), seed: 1, expanded: true)..rentalValue = 20000;
+    expect(avail(landlord).contains('g_rent'), isTrue, reason: 'арендодатель сам снимает жильё');
+    expect(avail(landlord).contains('g_rent_repair'), isTrue);
+    expect(avail(landlord).contains('g_rent_vacancy'), isTrue);
+    expect(avail(landlord).contains('g_landlord_good'), isTrue);
+    final landlordRepair = landlord.availableEvents().firstWhere((e) => e.id == 'g_rent_repair');
+    expect(landlordRepair.title, contains('арендной квартире'));
+    expect(avail(tenant).contains('g_rent_repair'), isFalse);
+    final tenantHome = tenant.availableEvents().firstWhere((e) => e.id == 'x_home');
+    expect(tenantHome.text, contains('Затопили соседей'));
 
     // Авто: без него полис «Авто» недоступен и ДТП не выпадает.
     final g2 = newGame(byIso('USA'), seed: 1, expanded: true)..cash = 50000;
@@ -119,7 +151,7 @@ void main() {
     ids = avail(g2);
     expect(ids.contains('x_auto'), isTrue);
     expect(g2.toggleInsurance(InsuranceKind.auto), isTrue);
-    expect(ids.contains('x_home'), isFalse);
+    expect(avail(g2).contains('x_policy_review'), isTrue, reason: 'есть активный полис');
 
     // Активы, недвижимость, бизнес и навыки открывают свои карточки.
     final g4 = newGame(byIso('USA'), seed: 1, expanded: true);
@@ -136,18 +168,15 @@ void main() {
           'g_deposit_promo',
           'g_deposit_fee',
           'g_rent_repair',
+          'g_rent_vacancy',
           'g_landlord_good',
           'g_business_contract',
           'g_business_breakdown',
-          'g_job_bonus'
+          'g_job_bonus',
+          'g_job_offer',
+          'g_pyramid'
         ]),
         isTrue);
-
-    // Полис «Жильё» открывает x_home даже без своей квартиры.
-    final g5 = newGame(byIso('USA'), seed: 1, expanded: true)..cash = 50000;
-    expect(avail(g5).contains('x_home'), isFalse);
-    expect(g5.toggleInsurance(InsuranceKind.home), isTrue);
-    expect(avail(g5).contains('x_home'), isTrue);
 
     // Классика тоже уважает доступность: без акций нет дивидендов и просадки.
     final c1 = newGame(byIso('USA'), seed: 1);
@@ -155,6 +184,8 @@ void main() {
     c1.stocks = 5000;
     expect(avail(c1).contains('g_stock_drop'), isTrue);
     expect(avail(c1).contains('g_dividends'), isTrue);
+    // Полис «Жильё» доступен и арендатору, и владельцу; x_home остаётся доступным.
+    expect(c1.toggleInsurance(InsuranceKind.home), isFalse, reason: 'полисы только в expanded');
   });
 
   test('дубль медицины в США убран: us_medical вместо g_medical (классика и expanded)', () {
@@ -180,24 +211,30 @@ void main() {
     expect(g.deposit, 1000);
     expect(g.skills[Skill.literacy], closeTo(0.1, 1e-9));
 
-    // Рискованный вариант при низкой грамотности: −15% накоплений через spend (наличные).
+    // Рискованный вариант при низкой грамотности: −15% наличных и вклада;
+    // акции и золото не трогаются, долг не растёт.
     final g2 = newGame(byIso('CHE'), seed: 1)..cash = 1000;
     g2.deposit = 1000;
+    g2.stocks = 5000;
+    g2.gold = 2000;
     ev = eventById(g2, 'g_scam');
     final stress0 = g2.stress;
     ev.choices[1].apply(g2);
-    expect(g2.cash, closeTo(700, 0.01), reason: '15% от 2000 = 300 списано наличными');
-    expect(g2.deposit, closeTo(1000, 0.01));
+    expect(g2.cash, closeTo(850, 0.01), reason: '15% наличных = 150');
+    expect(g2.deposit, closeTo(850, 0.01), reason: '15% вклада = 150');
+    expect(g2.stocks, 5000, reason: 'акции не продаются');
+    expect(g2.gold, 2000, reason: 'золото не продаётся');
+    expect(g2.consumerDebt, 0);
     expect(g2.stress, closeTo(stress0 + 8, 0.01));
     expect(g2.badDecisions, 1);
 
-    // Если наличных нет, убыток проходит через общий spend(): снимает вклад.
+    // Только вклад: списывается ровно 15% вклада напрямую (без комиссии за снятие).
     final g2b = newGame(byIso('CHE'), seed: 1)..cash = 0;
     g2b.deposit = 2000;
     ev = eventById(g2b, 'g_scam');
     ev.choices[1].apply(g2b);
     expect(g2b.cash, closeTo(0, 0.01));
-    expect(g2b.deposit, closeTo(2000 - 300 / (1 - Balance.depositWithdrawPenaltyPct / 100), 0.1));
+    expect(g2b.deposit, closeTo(1700, 0.01));
     expect(g2b.consumerDebt, 0);
 
     // При достаточной грамотности: без потерь, +0.2.
@@ -226,10 +263,12 @@ void main() {
     expect(ind2.skills[Skill.literacy], closeTo(Balance.scamHardThreshold + 0.2, 1e-9));
 
     final ind3 = newGame(byIso('IND'), seed: 1)..cash = 1000;
+    ind3.stocks = 5000;
     ev = eventById(ind3, 'in_scam');
     ind3.skills[Skill.literacy] = 0;
     ev.choices.firstWhere((ch) => ch.label.contains('Разобраться самому')).apply(ind3);
     expect(ind3.cash, closeTo(850, 0.01));
+    expect(ind3.stocks, 5000, reason: 'акции не трогаются');
     expect(ind3.badDecisions, 1);
   });
 
@@ -251,22 +290,27 @@ void main() {
     ev.choices.firstWhere((ch) => ch.label.contains('Дать в долг')).apply(g2);
     expect(g2.cash, closeTo(cash20 - sum, 0.01));
     expect(g2.friendLoan, closeTo(sum, 0.01));
-    expect(g2.skills[Skill.network], closeTo(0.1, 1e-9));
+    expect(g2.skills[Skill.network], 0.0, reason: 'заём другу не повышает навык — нет бесплатной прокачки');
     payday(g2);
     expect(g2.friendLoan, 0);
     expect(g2.log.any((e) => e.text.contains('не смог вернуть долг')), isTrue);
+    expect(g2.lastLoanReturns, 0, reason: 'невозвращённый долг не считается возвратом');
 
-    // Связи 4.4 → +0.1 = 4.5: долг возвращается на ближайшей получке.
+    // Связи 4.5: долг возвращается на ближайшей получке и попадает в «возвраты долгов», а не в доход.
     final g3 = newGame(byIso('CHE'), seed: 1);
-    g3.skills[Skill.network] = 4.4;
+    g3.skills[Skill.network] = Balance.friendReturnNetwork;
     final cashBefore = g3.cash;
     ev = eventById(g3, 'g_friend');
     ev.choices.firstWhere((ch) => ch.label.contains('Дать в долг')).apply(g3);
-    expect(g3.skills[Skill.network], closeTo(4.5, 1e-9));
+    expect(g3.skills[Skill.network], closeTo(Balance.friendReturnNetwork, 1e-9));
     expect(g3.cash, closeTo(cashBefore - sum, 0.01));
     payday(g3);
     expect(g3.friendLoan, 0);
     expect(g3.log.any((e) => e.text.contains('вернул долг')), isTrue);
+    expect(g3.lastLoanReturns, closeTo(sum, 0.01), reason: 'возврат долга — отдельная строка отчёта');
+    final passiveAndSalary = g3.lastIncome;
+    expect(passiveAndSalary, lessThan(cashBefore)); // доход месяца — только оклад+пассив, без возврата долга
+    expect(g3.lastWindfallIncome, 0, reason: 'возврат долга не входит в разовые доходы');
 
     // Сравнение с той же получкой без долга: вернувшаяся сумма действительно пришла.
     final g4 = newGame(byIso('CHE'), seed: 1);
@@ -369,10 +413,28 @@ void main() {
       expect(history[i - 1].heavy && history[i].heavy, isFalse, reason: 'два тяжёлых события подряд на шагах ${i - 1}, $i');
     }
 
-    // Доли категорий соответствуют весам 0.34 / 0.33 / 0.33.
-    for (final t in EventTone.values) {
-      expect((counts[t] ?? 0) / history.length, inInclusiveRange(0.24, 0.44), reason: 'tone=$t');
+    // Веса категорий для tier 1: positive 0.36 / negative 0.30 / choice 0.34.
+    final tierIdx = g.c.tier - 1;
+    expect((counts[EventTone.positive] ?? 0) / history.length,
+        inInclusiveRange(Balance.eventToneWeightPositive[tierIdx] - 0.09, Balance.eventToneWeightPositive[tierIdx] + 0.09));
+    expect((counts[EventTone.negative] ?? 0) / history.length,
+        inInclusiveRange(Balance.eventToneWeightNegative[tierIdx] - 0.09, Balance.eventToneWeightNegative[tierIdx] + 0.09));
+    expect((counts[EventTone.choice] ?? 0) / history.length,
+        inInclusiveRange(Balance.eventToneWeightChoice[tierIdx] - 0.09, Balance.eventToneWeightChoice[tierIdx] + 0.09));
+
+    // Серия негативных: не больше events.negativeRunLimit подряд (проверяем limit+1).
+    for (var i = Balance.eventNegativeRunLimit; i < history.length; i++) {
+      final allNeg = List.generate(Balance.eventNegativeRunLimit + 1, (k) => history[i - k].tone == EventTone.negative).every((x) => x);
+      expect(allNeg, isFalse, reason: 'серия негативных длиннее лимита на шаге $i');
     }
+
+    // Debug-счётчики категорий совпадают с историей розыгрышей.
+    final statsTotal = g.eventToneCounts.values.fold<int>(0, (a, b) => a + b);
+    expect(statsTotal, history.length);
+    for (final t in EventTone.values) {
+      expect(g.eventToneCounts[t] ?? 0, counts[t] ?? 0);
+    }
+    expect(g.eventToneStatsText(), contains('n=900'));
 
     // Кулдаун: один и тот же ID не повторяется в пределах events.cooldown розыгрышей.
     final lastSeen = <String, int>{};
@@ -460,23 +522,44 @@ void main() {
     expect(gf2.deposit, closeTo(10000 * (1 - Balance.depositFeeShare), 0.01));
   });
 
-  test('инварианты событий: balance.json → events, реестр D48–D58, у всех карточек есть тон и выбор', () {
+  test('инварианты событий: balance.json → events, генератор синхронен, реестр D48–D59', () {
     final bal = jsonDecode(File('../data/balance.json').readAsStringSync()) as Map<String, dynamic>;
     final ev = bal['events'] as Map<String, dynamic>;
     expect(Balance.eventCooldown, ev['cooldown']);
     expect(Balance.eventHeavyCooldown, ev['heavyCooldown']);
-    expect(Balance.eventWeightPositive, (ev['weightPositive'] as num).toDouble());
-    expect(Balance.eventWeightNegative, (ev['weightNegative'] as num).toDouble());
-    expect(Balance.eventWeightChoice, (ev['weightChoice'] as num).toDouble());
-    expect(Balance.eventWeightPositive + Balance.eventWeightNegative + Balance.eventWeightChoice, closeTo(1.0, 1e-9));
+    expect(Balance.eventNegativeRunLimit, ev['negativeRunLimit']);
+    final tiers = (ev['toneWeights'] as List).cast<Map<String, dynamic>>();
+    expect(tiers.length, 4, reason: 'веса категорий заданы для каждой сложности (tier 1–4)');
+    expect(Balance.eventToneWeightPositive, [for (final t in tiers) (t['positive'] as num).toDouble()]);
+    expect(Balance.eventToneWeightNegative, [for (final t in tiers) (t['negative'] as num).toDouble()]);
+    expect(Balance.eventToneWeightChoice, [for (final t in tiers) (t['choice'] as num).toDouble()]);
+    for (var i = 0; i < tiers.length; i++) {
+      final sum = Balance.eventToneWeightPositive[i] + Balance.eventToneWeightNegative[i] + Balance.eventToneWeightChoice[i];
+      expect(sum, closeTo(1.0, 1e-9), reason: 'tier ${i + 1}: сумма весов категорий = 1');
+    }
     expect(Balance.scamLossShare, (ev['scamLossShare'] as num).toDouble());
     expect(Balance.friendReturnNetwork, (ev['friendReturnNetwork'] as num).toDouble());
     expect(Balance.carPriceIncomeMult, (ev['carPriceIncomeMult'] as num).toDouble());
     expect(Balance.payCutPct, (ev['payCutPct'] as num).toDouble());
+    expect(Balance.payCutKeepCareer, (ev['payCutKeepCareer'] as num).toDouble());
+    expect(Balance.jobBonusBaseShare, (ev['jobBonusBaseShare'] as num).toDouble());
+    expect(Balance.pyramidRecognizeLiteracy, (ev['pyramidRecognizeLiteracy'] as num).toDouble());
+
+    // CI-проверка генератора: повторная генерация не меняет файлы и не теряет константы.
+    // (Если node недоступен в окружении — тест помечается пропущенным, но не падает.)
+    ProcessResult gen;
+    try {
+      gen = Process.runSync('node', ['../tools/gen-balance.mjs', '--check'], workingDirectory: Directory.current.path, runInShell: true);
+    } on ProcessException {
+      markTestSkipped('node недоступен — проверка gen-balance.mjs --check пропущена');
+      gen = ProcessResult(0, 0, '', '');
+    }
+    expect(gen.exitCode, 0, reason: 'gen-balance.mjs --check: ${gen.stdout}\n${gen.stderr}');
+    expect('${gen.stdout}', contains('balance: OK'));
 
     final csv = File('../data/dependencies.csv').readAsStringSync().trim().split('\n');
     final ids = csv.skip(1).where((l) => l.trim().isNotEmpty).map((l) => l.split(',').first.trim()).toSet();
-    for (var i = 48; i <= 58; i++) {
+    for (var i = 48; i <= 66; i++) {
       expect(ids, contains('D$i'), reason: 'в реестре нет ребра D$i');
     }
     for (final line in csv.skip(1).where((l) => l.trim().isNotEmpty)) {

@@ -19,7 +19,8 @@ void main() {
     expect(find.text('ВЫКЛ'), findsOneWidget);
     await tester.tap(find.text('РАСШИРЕННЫЕ ФИНАНСЫ'));
     await tester.pump();
-    expect(find.text('ВКЛ'), findsOneWidget);
+    expect(find.text('ВЫКЛ'), findsNothing);
+    expect(find.text('ВКЛ'), findsNWidgets(3), reason: 'расширенные финансы + режим обучения + поправки по полу');
 
     await tester.tap(find.text('НАЧАТЬ ИГРУ'));
     await tester.pumpAndSettle();
