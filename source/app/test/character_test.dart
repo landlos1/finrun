@@ -34,8 +34,8 @@ void main() {
       for (final expanded in [false, true]) {
         final f = newGame(byIso(iso), gender: Gender.female, seed: 1, expanded: expanded);
         final cash0 = f.cash;
-        f.boardPos = 8;
-        f.rollBoardDice(forced: 2); // встаём на клетку 10 «Получка»
+        f.boardPos = 5;
+        f.rollBoardDice(forced: 2); // встаём на клетку 7 «Получка»
         expect(f.month, 1, reason: '$iso expanded=$expanded');
         expect(f.cash, greaterThan(cash0), reason: '$iso expanded=$expanded: после получки наличные не выросли');
         expect(f.unpaidBills, closeTo(0, 0.01), reason: '$iso expanded=$expanded');
@@ -104,7 +104,7 @@ void main() {
 
     // В expanded стартовая дисциплина 4.0 сразу даёт +1 к рейтингу на первой получке.
     final e = newGame(c, seed: 1, expanded: true, startingSkills: {Skill.discipline: 4.0});
-    e.boardPos = 8;
+    e.boardPos = 5;
     e.rollBoardDice(forced: 2);
     expect(e.creditRating, closeTo(Balance.ratingStart + Balance.ratingBaseBonus + 1, 1e-9));
   });

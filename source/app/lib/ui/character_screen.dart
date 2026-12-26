@@ -25,6 +25,9 @@ class _CharacterScreenState extends State<CharacterScreen> {
   /// Режим обучения: подсказки, пояснения и «чему учит» на карточках событий.
   bool _coach = true;
 
+  /// Пропускать анимацию броска и движения фишки (v0.9, §9).
+  bool _skipAnim = false;
+
   /// Стартовые навыки: сколько очков вложено в каждый (1 очко = startSkillStep).
   final Map<Skill, int> _startPts = {for (final s in Skill.values) s: 0};
 
@@ -45,6 +48,7 @@ class _CharacterScreenState extends State<CharacterScreen> {
         startingSkills: startingSkills,
         genderAdjust: _genderAdjust,
         coach: _coach,
+        skipAnimation: _skipAnim,
       ),
     ));
   }
@@ -336,6 +340,13 @@ class _CharacterScreenState extends State<CharacterScreen> {
                   subtitle: 'Пояснения, суммы и «чему учит» на карточках событий. Выкл — самостоятельная игра без подсказок.',
                   value: _coach,
                   onTap: () => setState(() => _coach = !_coach),
+                ),
+                const SizedBox(height: 10),
+                _toggleCard(
+                  title: 'ПРОПУСКАТЬ АНИМАЦИЮ ХОДА',
+                  subtitle: 'Без прокрутки кубика и пошагового движения фишки — результат хода сразу. Во время хода можно пропустить кнопкой «Пропустить».',
+                  value: _skipAnim,
+                  onTap: () => setState(() => _skipAnim = !_skipAnim),
                 ),
                 const SizedBox(height: 12),
                 Row(

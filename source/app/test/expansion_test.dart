@@ -11,7 +11,7 @@ Country byIso(String iso) => kCountries.firstWhere((c) => c.iso == iso);
 
 /// Закрыть месяц: встать на 8 и бросить 2 → получка на 10 (без карточки клетки).
 void payday(GameState g) {
-  g.boardPos = 8;
+  g.boardPos = 5;
   g.rollBoardDice(forced: 2);
 }
 
@@ -435,7 +435,7 @@ void main() {
     g3.cash = 10000;
     final medClassic = g3.availableEvents().firstWhere((e) => e.id == 'g_medical');
     medClassic.choices[0].apply(g3);
-    expect(g3.cash, closeTo(10000 - g3.monthlyExpenses * 0.7, 0.01));
+    expect(g3.cash, closeTo(10000 - g3.baseExpenses * Balance.cardMedicalBillBaseShare, 0.01));
     expect(g3.unpaidBills, 0);
   });
 

@@ -13,9 +13,9 @@ import 'result_view.dart';
 import 'theme.dart';
 
 /// Игровой экран «ФинБег» в стиле «настольной игры 90-х»:
-/// доска 6×6 с «солнцем» в центре, плитки показателей, журнал, активы,
-/// тикер, кнопка броска и нижние вкладки Доска / Рынок / Навыки / Дневник
-/// (+ Отчёт в режиме «Расширенные финансы»).
+/// доска 8×8 (28 клеток по периметру) с «солнцем» в центре, плитки показателей,
+/// журнал, активы, тикер, кнопка броска и нижние вкладки Доска / Рынок / Навыки /
+/// Дневник (+ Отчёт в режиме «Расширенные финансы»).
 class GameScreen extends StatefulWidget {
   final Country country;
   final Gender gender;
@@ -23,6 +23,9 @@ class GameScreen extends StatefulWidget {
   final Map<Skill, double>? startingSkills;
   final bool genderAdjust;
   final bool coach;
+
+  /// Пропускать анимацию броска и движения фишки (настройка на экране персонажа).
+  final bool skipAnimation;
   const GameScreen({
     super.key,
     required this.country,
@@ -31,6 +34,7 @@ class GameScreen extends StatefulWidget {
     this.startingSkills,
     this.genderAdjust = true,
     this.coach = true,
+    this.skipAnimation = false,
   });
 
   @override
@@ -43,6 +47,7 @@ class _GameScreenState extends State<GameScreen> {
   Timer? _rollTimer;
   Timer? _cycleTimer;
   Timer? _walkTimer;
+  Timer? _pauseTimer;
   Timer? _toastTimer;
 
   bool _rolling = false;
@@ -52,6 +57,7 @@ class _GameScreenState extends State<GameScreen> {
   int _tokenPos = 0; // позиция фишки на доске (анимируется пошагово)
   int _animFrom = 0;
   int _animStep = 0;
+  int _pendingSteps = 0; // сколько шагов осталось пройти фишке (для пропуска анимации)
   int _tab = 0; // 0 — доска, 1 — рынок, 2 — навыки, 3 — дневник
   String? _toast;
 
@@ -74,6 +80,7 @@ class _GameScreenState extends State<GameScreen> {
     _rollTimer?.cancel();
     _cycleTimer?.cancel();
     _walkTimer?.cancel();
+    _pauseTimer?.cancel();
     _toastTimer?.cancel();
     super.dispose();
   }
@@ -103,12 +110,28 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
+  /// Тайминги хода (§9): бросок 450 мс (грани 350–500), шаг фишки 150 мс
+  /// (грани 140–180), пауза остановки 150 мс; триггер клетки — только после остановки.
+  static const Duration _kRollDuration = Duration(milliseconds: 450);
+  static const Duration _kCellStep = Duration(milliseconds: 150);
+  static const Duration _kStopPause = Duration(milliseconds: 150);
+
   void _roll() {
     if (_rolling || _moving || g.finished || g.boardCard != null || g.isTimeUp) return;
+    // Быстрый режим: без анимации — сразу бросок, движение и результат хода.
+    if (widget.skipAnimation) {
+      setState(() {
+        g.rollBoardDice();
+        _tokenPos = g.boardPos;
+        _shownDice = g.lastDice ?? _shownDice;
+        _shownDice2 = g.lastDicePair?.length == 2 ? g.lastDicePair![1] : null;
+      });
+      return;
+    }
     setState(() => _rolling = true);
     final twoDice = g.charityTurns > 0;
     _cycleTimer?.cancel();
-    _cycleTimer = Timer.periodic(const Duration(milliseconds: 70), (_) {
+    _cycleTimer = Timer.periodic(const Duration(milliseconds: 60), (_) {
       if (!mounted) return;
       setState(() {
         _shownDice = 1 + _animRng.nextInt(6);
@@ -116,16 +139,18 @@ class _GameScreenState extends State<GameScreen> {
       });
     });
     _rollTimer?.cancel();
-    _rollTimer = Timer(const Duration(milliseconds: 780), () {
+    _rollTimer = Timer(_kRollDuration, () {
       _cycleTimer?.cancel();
       _cycleTimer = null;
       if (!mounted) return;
-      // Бросок без мгновенного движения: сначала прокатываем фишку по клеткам.
+      // Бросок без мгновенного движения: сначала показываем результат кубика,
+      // затем фишка идёт по одной клетке; триггер клетки — после остановки.
       final steps = g.rollDiceOnly();
       if (steps <= 0) {
         setState(() => _rolling = false);
         return;
       }
+      _pendingSteps = steps;
       setState(() {
         _rolling = false;
         _moving = true;
@@ -138,10 +163,11 @@ class _GameScreenState extends State<GameScreen> {
     });
   }
 
-  /// Пошаговое движение фишки по кольцу (~115 мс на клетку), затем результат хода.
+  /// Пошаговое движение фишки по кольцу (150 мс на клетку), затем пауза 150 мс
+  /// и результат хода ([_finishMove]).
   void _animateToken(int steps) {
     _walkTimer?.cancel();
-    _walkTimer = Timer.periodic(const Duration(milliseconds: 115), (t) {
+    _walkTimer = Timer.periodic(_kCellStep, (t) {
       if (!mounted) {
         t.cancel();
         return;
@@ -149,16 +175,56 @@ class _GameScreenState extends State<GameScreen> {
       if (_animStep >= steps) {
         t.cancel();
         _walkTimer = null;
-        setState(() {
-          g.advanceBoard(steps);
-          _tokenPos = g.boardPos;
-          _moving = false;
-        });
+        _pauseTimer?.cancel();
+        _pauseTimer = Timer(_kStopPause, _finishMove);
         return;
       }
       _animStep++;
       setState(() => _tokenPos = (_animFrom + _animStep) % GameState.boardSize);
     });
+  }
+
+  /// Завершить ход: применить клетку (получка/событие/сделка/рынок/отдых) и вернуть фишку.
+  void _finishMove() {
+    if (!_moving || !mounted) return;
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    setState(() {
+      g.advanceBoard(_pendingSteps);
+      _tokenPos = g.boardPos;
+      _moving = false;
+      _animStep = 0;
+      _pendingSteps = 0;
+    });
+  }
+
+  /// Пропустить текущую анимацию хода (кнопка «Пропустить» во время броска/движения).
+  void _skipAnimNow() {
+    if (!mounted) return;
+    if (_rolling) {
+      // Кубик ещё крутится: сразу бросаем и доводим ход без анимации.
+      _cycleTimer?.cancel();
+      _rollTimer?.cancel();
+      _cycleTimer = null;
+      _rollTimer = null;
+      final steps = g.rollDiceOnly();
+      setState(() {
+        _rolling = false;
+        _moving = false;
+        if (steps > 0) g.advanceBoard(steps);
+        _tokenPos = g.boardPos;
+        _shownDice = g.lastDice ?? _shownDice;
+        _shownDice2 = g.lastDicePair?.length == 2 ? g.lastDicePair![1] : null;
+      });
+      return;
+    }
+    if (_moving) {
+      _walkTimer?.cancel();
+      _walkTimer = null;
+      _pauseTimer?.cancel();
+      _pauseTimer = null;
+      _finishMove();
+    }
   }
 
   /// Открыть диалог сделки (кредит, акции, золото, бизнес): после закрытия —
@@ -376,11 +442,13 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
+  /// Координаты клетки i (0..27) на сетке 8×8: ряды и колонки 1..8 по периметру.
+  /// Углы 0, 7, 14, 21 — «Получка»; обход по часовой стрелке.
   (int, int) _cellPos(int i) {
-    if (i <= 5) return (1, i + 1);
-    if (i <= 9) return (i - 4, 6);
-    if (i <= 15) return (6, 6 - (i - 10));
-    return (5 - (i - 16), 1);
+    if (i <= 7) return (1, i + 1); // верх: 0..7 слева направо
+    if (i <= 13) return (i - 6, 8); // право: 8..13 сверху вниз (ряды 2..7)
+    if (i <= 21) return (8, 22 - i); // низ: 14..21 справа налево (колонки 8..1)
+    return (29 - i, 1); // лево: 22..27 снизу вверх (ряды 7..2)
   }
 
   Widget _board() {
@@ -389,8 +457,8 @@ class _GameScreenState extends State<GameScreen> {
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
       child: LayoutBuilder(
         builder: (context, c) {
-          final s = math.min(c.maxWidth, 410.0);
-          final cell = (s - gap * 5) / 6;
+          final s = math.min(c.maxWidth, 430.0);
+          final cell = (s - gap * 7) / 8;
           final children = <Widget>[];
           for (var i = 0; i < GameState.boardSize; i++) {
             final pos = _cellPos(i);
@@ -405,15 +473,15 @@ class _GameScreenState extends State<GameScreen> {
           children.add(Positioned(
             left: cell + gap,
             top: cell + gap,
-            width: 4 * cell + 3 * gap,
-            height: 4 * cell + 3 * gap,
+            width: 6 * cell + 5 * gap,
+            height: 6 * cell + 5 * gap,
             child: _centerSun(),
           ));
           // Фишка игрока: плавно переезжает из клетки в клетку (AnimatedPositioned).
           final tp = _cellPos(_tokenPos);
-          final tok = math.max(20.0, cell * 0.38);
+          final tok = math.max(16.0, cell * 0.4);
           children.add(AnimatedPositioned(
-            duration: const Duration(milliseconds: 115),
+            duration: const Duration(milliseconds: 140),
             curve: Curves.easeInOut,
             left: (tp.$2 - 1) * (cell + gap) + cell - tok - 1,
             top: (tp.$1 - 1) * (cell + gap) + 1,
@@ -455,6 +523,8 @@ class _GameScreenState extends State<GameScreen> {
           'Импульсивная трата — проверка дисциплины'),
       'market' => _CellSpec(const Color(0xFF2C5EA0), InkColors.navy, Colors.white, '▲', 'РЫНОК',
           'Движение рынка: покупатели на активы, акции, ставки'),
+      'rest' => _CellSpec(const Color(0xFFA98BDF), InkColors.purple, Colors.white, '☾', 'ОТДЫХ',
+          'Передышка: стресс −10 и Устойчивость +0.1 — или пройти мимо'),
       _ => _CellSpec(InkColors.paper2, InkColors.paper3, InkColors.ink, '•', type, ''),
     };
   }
@@ -750,10 +820,35 @@ class _GameScreenState extends State<GameScreen> {
     }
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      child: HardButton.gold(
-        label: _rolling ? 'БРОСАЕМ…' : (_moving ? 'ФИШКА ИДЁТ…' : 'БРОСИТЬ КУБИК'),
-        subtitle: sub,
-        onPressed: canRoll ? _roll : null,
+      child: Row(
+        children: [
+          Expanded(
+            child: HardButton.gold(
+              label: _rolling ? 'БРОСАЕМ…' : (_moving ? 'ФИШКА ИДЁТ…' : 'БРОСИТЬ КУБИК'),
+              subtitle: busy ? 'Идёт ход — второй бросок недоступен' : sub,
+              onPressed: canRoll ? _roll : null,
+            ),
+          ),
+          if (busy) ...[
+            const SizedBox(width: 6),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _skipAnimNow,
+              child: Container(
+                width: 64,
+                height: 64,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: InkColors.ink,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: InkColors.ink, width: 2.5),
+                  boxShadow: kShadowSm,
+                ),
+                child: Text('⏭\nПРОПУСТИТЬ', textAlign: TextAlign.center, style: kText(7, color: InkColors.gold, weight: FontWeight.w900, height: 1.25)),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

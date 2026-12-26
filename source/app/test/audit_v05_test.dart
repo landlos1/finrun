@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 Country byIso(String iso) => kCountries.firstWhere((c) => c.iso == iso);
 
 void payday(GameState g) {
-  g.boardPos = 8;
+  g.boardPos = 5;
   g.rollBoardDice(forced: 2);
 }
 
@@ -53,7 +53,7 @@ void main() {
     final income0 = g.monthlyIncome;
     final ev = eventById(g, 'g_sidejob');
     ev.choices.first.apply(g);
-    final expected = income0 * 0.15; // Инициативность 0 < 4.5
+    final expected = income0 * Balance.cardOrderIncomeShare; // Инициативность/Связи 0 < 5 → 25% оклада
     expect(g.cash, closeTo(cash0 + expected, 0.01));
     expect(g.windfallMonth, closeTo(expected, 0.01));
     expect(g.windfallByKindMonth['work'], closeTo(expected, 0.01));
@@ -72,8 +72,8 @@ void main() {
     final gd = newGame(byIso('USA'), seed: 1, expanded: true)..stocks = 10000;
     final cashD = gd.cash;
     eventById(gd, 'g_dividends').choices.single.apply(gd);
-    expect(gd.cash, closeTo(cashD + 10000 * Balance.stockDividendPct / 100, 0.01));
-    expect(gd.windfallByKindMonth['dividends'], closeTo(10000 * Balance.stockDividendPct / 100, 0.01));
+    expect(gd.cash, closeTo(cashD + 10000 * Balance.cardDividendEventShare, 0.01));
+    expect(gd.windfallByKindMonth['dividends'], closeTo(10000 * Balance.cardDividendEventShare, 0.01));
     payday(gd);
     expect(gd.lastWindfallByKind['dividends'], greaterThan(0));
 
@@ -266,7 +266,7 @@ void main() {
     final gd = newGame(byIso('USA'), seed: 1)..stocks = 10000;
     final cash0 = gd.cash;
     eventById(gd, 'g_dividends').choices.single.apply(gd);
-    expect(gd.cash, closeTo(cash0 + 10000 * Balance.stockDividendPct / 100, 0.01));
+    expect(gd.cash, closeTo(cash0 + 10000 * Balance.cardDividendEventShare, 0.01));
     expect(gd.log.where((e) => e.text.contains('дивиденды')).length, 1);
   });
 

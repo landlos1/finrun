@@ -8,7 +8,7 @@ Country byIso(String iso) => kCountries.firstWhere((c) => c.iso == iso);
 
 /// Прожить один месяц: встать на 8 и бросить 2 → получка на 10 (без карточки клетки).
 void advanceMonth(GameState g) {
-  g.boardPos = 8;
+  g.boardPos = 5;
   g.rollBoardDice(forced: 2);
   if (g.boardCard != null) g.resolveBoardCard(1);
 }

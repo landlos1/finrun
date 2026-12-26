@@ -364,8 +364,21 @@ class GameState {
   int charityTurns = 0; // сколько ходов ещё действует «благотворительность» (2 кубика)
   List<int>? lastDicePair; // два кубика, если действует благотворительность
 
-  /// Друг должен вернуть долг на ближайшей получке (0 — долга нет).
+  /// Друг должен вернуть долг (0 — долга нет): сумма, шанс возврата и месяц возврата.
   double friendLoan = 0;
+  double friendLoanChance = 0.70;
+  int friendLoanDueMonth = 0;
+
+  // ---------- Карточки §4 (v0.9): состояние эффектов карточек ----------
+  /// Скидка на следующее обучение (грант), 0…1; тратится один раз при обучении.
+  double studyDiscountPct = 0;
+  /// Месяцев до следующей промо-ставки по вкладу (кулдаун 6 мес. с активации).
+  int depositPromoCooldown = 0;
+  /// Разовая скидка на ремонт/обслуживание (карточка «Скидка поставщика»), 0…1.
+  double repairDiscountPct = 0;
+  /// Временный шок расходов (карточка «Рост расходов»): множитель к базовым расходам и месяцы.
+  double expenseShockFactor = 1.0;
+  int expenseShockMonths = 0;
 
   /// Временное снижение оклада (событие «Сокращение»): месяцев осталось и множитель.
   int payCutMonths = 0;
@@ -781,7 +794,9 @@ class GameState {
   /// Бизнес тут не учитывается: его прибыль показывается уже после операционных расходов.
   double get ownershipCostsMonthly => homeOwnershipCostMonthly + rentalOwnershipCostMonthly + carOwnershipCostMonthly;
 
-  double get monthlyExpenses => baseExpenses + (ownsHome ? 0 : rentMonthly) + ownershipCostsMonthly;
+  /// Месячные обязательные расходы: базовые (с учётом временного шока расходов v0.9),
+  /// аренда жилья (если нет своего) и стоимость владения активами.
+  double get monthlyExpenses => baseExpenses * expenseShockFactor + (ownsHome ? 0 : rentMonthly) + ownershipCostsMonthly;
 
   /// Ставка по вкладу: базовая + постоянные бонусы событий + промо-ставка на срок.
   double get depositRateNow => c.depositRate + depositBonus + (depositPromoMonths > 0 ? depositPromoBonus : 0.0);
@@ -1129,6 +1144,21 @@ class GameState {
     return true;
   }
 
+  /// Взять кредит банка из карточки события (v0.9, §4C «Взять кредит сейчас или
+  /// отказаться»): тот же расчёт [evaluateLoan], что и в [takeLoan], но без траты
+  /// действия (событие на клетке поля). Возвращает выданный оффер или null при отказе.
+  LoanOffer? takeEventLoan(double amount, {int termMonths = 0}) {
+    final offer = evaluateLoan(amount, termMonths: termMonths);
+    if (!offer.approved) {
+      badDecisions++;
+      log.add(GameLogEntry(month, offer.reason, 'info'));
+      return null;
+    }
+    _issueBankLoan(amount, offer);
+    _checkEnd();
+    return offer;
+  }
+
   /// Оформить кредит по одобренному предложению [offer] (без проверки действий —
   /// вызывается из takeLoan, purchaseWithLoan и payWithBankLoan).
   void _issueBankLoan(double amount, LoanOffer offer) {
@@ -1354,11 +1384,20 @@ class GameState {
     return true;
   }
 
-  /// Подработка на машине (v0.8): 1 действие. Такси: валовый 0.26 оклада −
+  /// Подработка на машине (v0.8/v0.9): 1 действие. Такси: валовый 0.26 оклада −
   /// топливо/износ 0.07 = 0.19; курьер: 0.21 − 0.04 = 0.17; Инициатива ≥ 5 → +20% к чистому.
   /// Доход — разовый (после налогов), в пассив и цель свободы не входит.
-  double runCarJob({required bool taxi}) {
-    if (!_actionGuard()) return 0;
+  /// [insideEvent] — вызов из карточки события «Подработка на машине» (v0.9): карточка
+  /// ещё открыта (boardCard != null), поэтому проверяем только лимит действий.
+  double runCarJob({required bool taxi, bool insideEvent = false}) {
+    if (insideEvent) {
+      if (finished || actionsLeft <= 0) {
+        log.add(GameLogEntry(month, 'Подработка недоступна: лимит действий в этом месяце исчерпан.', 'info'));
+        return 0;
+      }
+    } else if (!_actionGuard()) {
+      return 0;
+    }
     if (!hasCar) {
       log.add(GameLogEntry(month, 'Для подработки на машине нужен автомобиль (вкладка «Рынок»).', 'info'));
       return 0;
@@ -1385,8 +1424,8 @@ class GameState {
     return net;
   }
 
-  double runTaxi() => runCarJob(taxi: true);
-  double runCourier() => runCarJob(taxi: false);
+  double runTaxi({bool insideEvent = false}) => runCarJob(taxi: true, insideEvent: insideEvent);
+  double runCourier({bool insideEvent = false}) => runCarJob(taxi: false, insideEvent: insideEvent);
 
   /// Временное снижение оклада (событие «Сокращение»): grossIncome × (1 − dropShare)
   /// на [months] получок; восстанавливается автоматически (_tickPayCut).
@@ -1413,6 +1452,7 @@ class GameState {
   }
 
   void _tickDepositPromo() {
+    if (depositPromoCooldown > 0) depositPromoCooldown--;
     if (depositPromoMonths <= 0) return;
     depositPromoMonths--;
     if (depositPromoMonths == 0) {
@@ -1421,18 +1461,70 @@ class GameState {
     }
   }
 
-  /// Друг возвращает долг на ближайшей получке, если Связи ≥ friendReturnNetwork; иначе — нет.
+  /// Счёт на ремонт/обслуживание с учётом разовой скидки поставщика (v0.9, §4A):
+  /// [gross] × (1 − repairDiscountPct). Скидку не тратит.
+  double repairBill(double gross) => gross * (1 - repairDiscountPct.clamp(0.0, 1.0));
+
+  /// Списать разовую скидку поставщика после оплаты счёта (v0.9, §4A).
+  /// true — скидка была и теперь израсходована.
+  bool consumeRepairDiscount() {
+    if (repairDiscountPct <= 0.001) return false;
+    repairDiscountPct = 0;
+    return true;
+  }
+
+  /// Временный рост базовых расходов (v0.9, §4B «Рост расходов»): +[pct]%
+  /// к базовым расходам на [months] получок (см. monthlyExpenses / _tickExpenseShock).
+  void applyExpenseShock(double pct, int months) {
+    if (pct <= 0 || months <= 0) return;
+    expenseShockFactor = 1 + pct / 100;
+    expenseShockMonths = months;
+    log.add(GameLogEntry(month,
+        'Рост расходов: базовые расходы +${pct.round()}% на $months мес. (${fmtUsd(baseExpenses * expenseShockFactor)}/мес).', 'expense'));
+  }
+
+  /// Тик временного шока расходов (v0.9): по истечении срока множитель сбрасывается.
+  void _tickExpenseShock() {
+    if (expenseShockMonths <= 0) return;
+    expenseShockMonths--;
+    if (expenseShockMonths == 0) {
+      expenseShockFactor = 1.0;
+      log.add(GameLogEntry(month, 'Временный рост расходов закончился: базовые расходы снова ${fmtUsd(baseExpenses)}/мес.', 'info'));
+    }
+  }
+
+  /// Шанс возврата займа другу (v0.9, §4C): 70% + 5 п.п. за каждый уровень Связей
+  /// выше 4, максимум 90%. Не зависит от того, что Связи ниже 4.
+  double friendReturnChanceFor(double network) => (Balance.cardFriendReturnBaseChance +
+          Balance.cardFriendReturnPerLevel * math.max(0.0, network - Balance.cardFriendReturnNetworkThreshold))
+      .clamp(0.0, Balance.cardFriendReturnCap)
+      .toDouble();
+
+  /// Шанс потери при фишинге или сомнительном предложении (v0.9, §4B/§4C):
+  /// Финграмотность < 4 → 35%, 4…6.99 → 15%, ≥ 7 → 5%.
+  double get phishingLossChance {
+    final lit = skills[Skill.literacy] ?? 0.0;
+    if (lit >= Balance.cardPhishingLiteracyHigh) return Balance.cardPhishingLossChanceHigh;
+    if (lit >= Balance.cardPhishingLiteracyMid) return Balance.cardPhishingLossChanceMid;
+    return Balance.cardPhishingLossChanceLow;
+  }
+
+  /// Друг возвращает долг в срок [friendLoanDueMonth] с шансом [friendLoanChance];
+  /// иначе долг не возвращается. Возврат — не доход (свои деньги).
   void _settleFriendLoan() {
     if (friendLoan <= 0.01) return;
+    if (month < friendLoanDueMonth) return;
     final amount = friendLoan;
+    final chance = friendLoanChance.clamp(0.0, 1.0).toDouble();
     friendLoan = 0;
-    if (skills[Skill.network]! >= Balance.friendReturnNetwork) {
+    friendLoanDueMonth = 0;
+    if (rng.nextDouble() < chance) {
       cash += amount;
       _loanReturnMonth += amount;
       log.add(GameLogEntry(month,
-          'Друг вернул долг ${fmtUsd(amount)} (Связи ${skills[Skill.network]!.toStringAsFixed(1)} ≥ ${Balance.friendReturnNetwork}) — возврат своих денег, не доход.', 'income'));
+          'Друг вернул долг ${fmtUsd(amount)} (шанс возврата ${(chance * 100).round()}% — повезло) — возврат своих денег, не доход.', 'income'));
     } else {
-      log.add(GameLogEntry(month, 'Друг не смог вернуть долг ${fmtUsd(amount)} (Связи ${skills[Skill.network]!.toStringAsFixed(1)} < ${Balance.friendReturnNetwork}).', 'expense'));
+      log.add(GameLogEntry(month, 'Друг не смог вернуть долг ${fmtUsd(amount)} (шанс возврата ${(chance * 100).round()}% не сработал).', 'expense'));
     }
   }
 
@@ -1458,14 +1550,17 @@ class GameState {
   }
 
   // ---------- Доска: ход ----------
-  static const int boardSize = 20;
-  // 0..5 — верх слева направо, 6..9 — право, 10..15 — низ справа налево, 16..19 — лево.
-  // Раскладка из дизайна: 2 получки, 5 сделок, 6 событий, 4 траты, 3 рынка.
+  /// Поле 28 клеток (v0.9, §9): периметр сетки 8×8. Углы 0, 7, 14, 21 — «Получка»
+  /// (4 получки на круг, шаг 7 клеток); 8 событий (28.6%), 4 сделки, 4 траты,
+  /// 4 рынка, 4 отдыха/навыка. Типы чередуются без двух одинаковых подряд,
+  /// событийные клетки распределены равномерно (шаг 3–5 клеток).
+  static const int boardSize = 28;
+  // 0..7 — верх слева направо, 8..13 — право сверху вниз, 14..21 — низ справа налево, 22..27 — лево снизу вверх.
   static const List<String> tileTypes = [
-    'payday', 'event', 'opportunity', 'doodad', 'event', 'market',
-    'opportunity', 'event', 'doodad', 'opportunity',
-    'payday', 'event', 'market', 'doodad', 'opportunity', 'event',
-    'market', 'doodad', 'opportunity', 'event',
+    'payday', 'event', 'opportunity', 'doodad', 'event', 'market', 'rest', 'payday',
+    'opportunity', 'event', 'doodad', 'market', 'event', 'rest',
+    'payday', 'opportunity', 'event', 'doodad', 'market', 'event', 'rest',
+    'payday', 'opportunity', 'event', 'doodad', 'market', 'event', 'rest',
   ];
 
   static String tileLabel(String type) => switch (type) {
@@ -1474,6 +1569,7 @@ class GameState {
         'event' => 'Событие',
         'doodad' => 'Трата',
         'market' => 'Рынок',
+        'rest' => 'Отдых',
         _ => type,
       };
 
@@ -1483,6 +1579,7 @@ class GameState {
         'event' => '🎲',
         'doodad' => '🛍️',
         'market' => '📊',
+        'rest' => '☾',
         _ => '•',
       };
 
@@ -1558,9 +1655,30 @@ class GameState {
       case 'event':
         boardCard = drawEvent();
         break;
+      case 'rest':
+        boardCard = buildRestCard();
+        break;
       default:
         break;
     }
+  }
+
+  /// Клетка «Отдых/навыки» (v0.9, §9): короткая передышка без денег —
+  /// стресс −10 и Устойчивость +0.1 (или пройти мимо). Не входит в колоду событий.
+  GameEvent buildRestCard() {
+    return GameEvent(
+      id: 'rest_pause',
+      title: 'Передышка',
+      text: 'Клетка отдыха: можно перевести дух — стресс −10 и Устойчивость +0.1, — или сразу продолжить путь.',
+      tone: EventTone.positive,
+      choices: [
+        EventChoice('Отдохнуть (стресс −10, Устойчивость +0.1)', (g) {
+          g.addStress(-10, reason: 'передышка');
+          g.skills[Skill.resilience] = math.min(Balance.skillMax, g.skills[Skill.resilience]! + 0.1);
+        }, hint: 'Стресс −10 · Устойчивость +0.1 · бесплатно', result: 'Передышка: стресс −10, Устойчивость +0.1.'),
+        EventChoice('Пропустить', (g) {}, hint: 'Без изменений', result: 'Прошёл мимо.'),
+      ],
+    );
   }
 
   void resolveBoardCard(int choiceIndex) {
@@ -1775,6 +1893,7 @@ class GameState {
         'income'));
     _settleFriendLoan();
     _tickPayCut();
+    _tickExpenseShock();
     _closeMonthFlows();
     _recordMonthBridge(
       openWorth: openWorth,
@@ -2411,8 +2530,12 @@ class GameState {
     final room = Balance.skillMax - skills[s]!;
     final eff = math.min(amount, room);
     if (eff <= 0.001) return false;
-    final cost = eff * studyPricePerPoint(s);
+    final baseCost = eff * studyPricePerPoint(s);
+    final discount = studyDiscountPct.clamp(0.0, 1.0).toDouble();
+    final cost = baseCost * (1 - discount);
+    final discountNote = discount > 0.005 ? ' (скидка гранта ${(discount * 100).round()}%)' : '';
     _useAction();
+    if (discount > 0) studyDiscountPct = 0;
     if (cash >= cost) {
       cash -= cost;
     } else {
@@ -2426,10 +2549,10 @@ class GameState {
       _recalcNet();
       log.add(GameLogEntry(
           month,
-          'Прошёл обучение: ${s.ruName} +${eff.toStringAsFixed(1)} (теперь ${skills[s]!.toStringAsFixed(1)} из 10) за ${fmtUsd(cost)}. Оклад сразу +${bonusPct.toStringAsFixed(1)}% (нетто ${fmtUsd(monthlyIncome)}/мес).',
+          'Прошёл обучение: ${s.ruName} +${eff.toStringAsFixed(1)} (теперь ${skills[s]!.toStringAsFixed(1)} из 10) за ${fmtUsd(cost)}$discountNote. Оклад сразу +${bonusPct.toStringAsFixed(1)}% (нетто ${fmtUsd(monthlyIncome)}/мес).',
           'action'));
     } else {
-      log.add(GameLogEntry(month, 'Прошёл обучение: ${s.ruName} +${eff.toStringAsFixed(1)} (теперь ${skills[s]!.toStringAsFixed(1)} из 10) за ${fmtUsd(cost)}.', 'action'));
+      log.add(GameLogEntry(month, 'Прошёл обучение: ${s.ruName} +${eff.toStringAsFixed(1)} (теперь ${skills[s]!.toStringAsFixed(1)} из 10) за ${fmtUsd(cost)}$discountNote.', 'action'));
     }
     _checkEnd();
     return true;
@@ -2863,9 +2986,10 @@ class GameState {
       }
     }
 
-    // 5b. Возврат долга другом и восстановление оклада после временного снижения.
+    // 5b. Возврат долга другом, восстановление оклада и временного роста расходов.
     _settleFriendLoan();
     _tickPayCut();
+    _tickExpenseShock();
     _closeMonthFlows();
 
     // 6. Статистика качества решений (как в классике).

@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:finrun/data/balance_data.dart';
 import 'package:finrun/data/countries_data.dart';
 import 'package:finrun/game/engine.dart';
-import 'package:finrun/game/events.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Country byIso(String iso) => kCountries.firstWhere((c) => c.iso == iso);
@@ -208,14 +207,15 @@ void main() {
       for (final expanded in [false, true]) {
         for (var seed = 1; seed <= 4; seed++) {
           final g = newGame(c, seed: seed, expanded: expanded);
-          final deckIds = buildEventDeck(g).map((e) => e.id).toSet();
+          const boardCardIds = {'doodad', 'market_business', 'market_move', 'market_rate', 'market_rental',
+            'market_stocks_buyer', 'opp_business', 'opp_deposit', 'opp_realty', 'opp_stocks', 'rest_pause'};
           var lastEventHeavy = false;
           var guard = 0;
           while (!g.finished && guard < 8000) {
             guard++;
             final card = g.boardCard;
             if (card != null) {
-              if (deckIds.contains(card.id)) {
+              if (!boardCardIds.contains(card.id)) {
                 if (lastEventHeavy && card.heavy) heavyViolations++;
                 heavyChecks++;
                 lastEventHeavy = card.heavy;

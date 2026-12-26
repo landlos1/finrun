@@ -16,11 +16,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('РАСШИРЕННЫЕ ФИНАНСЫ'), findsOneWidget);
-    expect(find.text('ВЫКЛ'), findsOneWidget);
     await tester.tap(find.text('РАСШИРЕННЫЕ ФИНАНСЫ'));
     await tester.pump();
-    expect(find.text('ВЫКЛ'), findsNothing);
-    expect(find.text('ВКЛ'), findsNWidgets(3), reason: 'расширенные финансы + режим обучения + поправки по полу');
+    // Экран персонажа — ListView: переключатели ниже могут быть вне области видимости;
+    // что флаг включился, проверяем по появлению вкладки «ОТЧЁТ» после старта игры.
+    expect(find.text('ВКЛ'), findsWidgets);
 
     await tester.tap(find.text('НАЧАТЬ ИГРУ'));
     await tester.pumpAndSettle();

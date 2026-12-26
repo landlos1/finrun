@@ -11,7 +11,7 @@ Country byIso(String iso) => kCountries.firstWhere((c) => c.iso == iso);
 
 /// Закрыть месяц без карточки: 8 → 10 («Получка»).
 void payday(GameState g) {
-  g.boardPos = 8;
+  g.boardPos = 5;
   g.rollBoardDice(forced: 2);
 }
 
@@ -24,7 +24,7 @@ void main() {
     // а) наличных хватает: «наличными» + «рассрочка», без продажи активов.
     final g1 = newGame(c, seed: 1)..cash = 20000;
     var ev = eventById(g1, 'g_medical');
-    final cost1 = g1.monthlyExpenses * 0.7;
+    final cost1 = g1.baseExpenses * Balance.cardMedicalBillBaseShare;
     expect(ev.choices.any((ch) => ch.label.contains('наличными')), isTrue);
     expect(ev.choices.any((ch) => ch.label.contains('с продажей активов')), isFalse);
     expect(ev.choices.any((ch) => ch.label.contains('рассрочку')), isTrue);
@@ -41,7 +41,7 @@ void main() {
     expect(ev.choices.any((ch) => ch.label.contains('наличными')), isFalse);
     expect(ev.choices.first.label, contains('с продажей активов'));
     expect(ev.choices.any((ch) => ch.label.contains('рассрочку')), isTrue);
-    final cost2 = g2.monthlyExpenses * 0.7;
+    final cost2 = g2.baseExpenses * Balance.cardMedicalBillBaseShare;
     ev.choices.firstWhere((ch) => ch.label.contains('рассрочку')).apply(g2);
     expect(g2.deposit, closeTo(50000, 0.01), reason: 'рассрочка не должна тихо продавать вклад');
     expect(g2.cash, closeTo(100, 0.01));
@@ -51,7 +51,7 @@ void main() {
     final g3 = newGame(c, seed: 1)..cash = 100;
     g3.deposit = 50000;
     ev = eventById(g3, 'g_medical');
-    final cost3 = g3.monthlyExpenses * 0.7;
+    final cost3 = g3.baseExpenses * Balance.cardMedicalBillBaseShare;
     ev.choices.firstWhere((ch) => ch.label.contains('с продажей активов')).apply(g3);
     expect(g3.consumerDebt, 0);
     expect(g3.cash, closeTo(0, 0.02));
@@ -67,7 +67,7 @@ void main() {
     expect(loanChoice.single.label, contains('мес.'));
     expect(loanChoice.single.hint, contains('платёж'));
     // Оплата кредитом банка: счёт оплачен, кредит оформлен, действие не потрачено.
-    final cost4 = g4.monthlyExpenses * 0.7;
+    final cost4 = g4.baseExpenses * Balance.cardMedicalBillBaseShare;
     final actions0 = g4.actionsLeft;
     loanChoice.single.apply(g4);
     expect(g4.bankLoan, closeTo(cost4, 0.01));
@@ -218,7 +218,7 @@ void main() {
     }
   });
 
-  test('мошенничество: безопасная проверка без потерь, рискованный вариант зависит от Финграмотности', () {
+  test('мошенничество (v0.9, §4B): безопасная проверка без потерь, риск потери зависит от Финграмотности', () {
     // g_scam: безопасный вариант — без потерь, +0.1 Финграмотности.
     final g = newGame(byIso('CHE'), seed: 1)..cash = 1000;
     g.deposit = 1000;
@@ -228,9 +228,32 @@ void main() {
     expect(g.deposit, 1000);
     expect(g.skills[Skill.literacy], closeTo(0.1, 1e-9));
 
-    // Рискованный вариант при низкой грамотности: −15% наличных и вклада;
+    // Шанс потери по уровням Финграмотности: < 4 → 35%, ≥ 4 → 15%, ≥ 7 → 5%.
+    expect(g.phishingLossChance, Balance.cardPhishingLossChanceLow);
+    g.skills[Skill.literacy] = Balance.cardPhishingLiteracyMid;
+    expect(g.phishingLossChance, Balance.cardPhishingLossChanceMid);
+    g.skills[Skill.literacy] = Balance.cardPhishingLiteracyHigh;
+    expect(g.phishingLossChance, Balance.cardPhishingLossChanceHigh);
+
+    // Подбор сида: исход рискованного выбора случаен.
+    int seedWhere({double literacy = 0, required bool hit}) {
+      for (var seed = 1; seed < 400; seed++) {
+        final p = newGame(byIso('CHE'), seed: seed)..cash = 1000;
+        p.deposit = 1000;
+        p.stocks = 5000;
+        p.gold = 2000;
+        p.skills[Skill.literacy] = literacy;
+        final e = eventById(p, 'g_scam');
+        e.choices[1].apply(p);
+        final lost = p.cash < 999.99;
+        if (lost == hit) return seed;
+      }
+      throw StateError('seed not found');
+    }
+
+    // Рискованный вариант при низкой грамотности, риск сработал: −15% наличных и вклада;
     // акции и золото не трогаются, долг не растёт.
-    final g2 = newGame(byIso('CHE'), seed: 1)..cash = 1000;
+    final g2 = newGame(byIso('CHE'), seed: seedWhere(literacy: 0, hit: true))..cash = 1000;
     g2.deposit = 1000;
     g2.stocks = 5000;
     g2.gold = 2000;
@@ -242,11 +265,21 @@ void main() {
     expect(g2.stocks, 5000, reason: 'акции не продаются');
     expect(g2.gold, 2000, reason: 'золото не продаётся');
     expect(g2.consumerDebt, 0);
-    expect(g2.stress, closeTo(stress0 + 8, 0.01));
+    expect(g2.stress, closeTo(stress0 + 6, 0.01));
     expect(g2.badDecisions, 1);
 
+    // Риск не сработал: потерь нет, Финграмотность +0.1.
+    final g2c = newGame(byIso('CHE'), seed: seedWhere(literacy: 0, hit: false))..cash = 1000;
+    g2c.deposit = 1000;
+    ev = eventById(g2c, 'g_scam');
+    ev.choices[1].apply(g2c);
+    expect(g2c.cash, 1000);
+    expect(g2c.deposit, 1000);
+    expect(g2c.skills[Skill.literacy], closeTo(0.1, 1e-9));
+    expect(g2c.goodDecisions, 1);
+
     // Только вклад: списывается ровно 15% вклада напрямую (без комиссии за снятие).
-    final g2b = newGame(byIso('CHE'), seed: 1)..cash = 0;
+    final g2b = newGame(byIso('CHE'), seed: seedWhere(literacy: 0, hit: true))..cash = 0;
     g2b.deposit = 2000;
     ev = eventById(g2b, 'g_scam');
     ev.choices[1].apply(g2b);
@@ -254,15 +287,15 @@ void main() {
     expect(g2b.deposit, closeTo(1700, 0.01));
     expect(g2b.consumerDebt, 0);
 
-    // При достаточной грамотности: без потерь, +0.2.
-    final g3 = newGame(byIso('CHE'), seed: 1)..cash = 1000;
+    // Высокая грамотность (≥ 7): риск снижен до 5%, но проверка всё ещё вероятностная.
+    final g3 = newGame(byIso('CHE'), seed: seedWhere(literacy: Balance.cardPhishingLiteracyHigh, hit: false))..cash = 1000;
     g3.deposit = 1000;
-    g3.skills[Skill.literacy] = Balance.scamThreshold;
+    g3.skills[Skill.literacy] = Balance.cardPhishingLiteracyHigh;
     ev = eventById(g3, 'g_scam');
     ev.choices[1].apply(g3);
     expect(g3.cash, 1000);
     expect(g3.deposit, 1000);
-    expect(g3.skills[Skill.literacy], closeTo(Balance.scamThreshold + 0.2, 1e-9));
+    expect(g3.skills[Skill.literacy], closeTo(Balance.cardPhishingLiteracyHigh + 0.1, 1e-9));
 
     // in_scam (Индия): безопасная проверка в приложении; рискованный провал — через spend.
     final ind = newGame(byIso('IND'), seed: 1)..cash = 1000;
@@ -289,8 +322,8 @@ void main() {
     expect(ind3.badDecisions, 1);
   });
 
-  test('друг: отказ без штрафа, возврат долга на получке зависит от Связей', () {
-    // Отказ не штрафует Связи.
+  test('друг (v0.9, §4C): сумма ≤ 10% оклада, возврат через 1–3 мес. с шансом 70% + 5 п.п./уровень, отказ без штрафа', () {
+    // Отказ не штрафует Связи и не меняет наличные.
     final g = newGame(byIso('CHE'), seed: 1);
     final cashStart = g.cash;
     var ev = eventById(g, 'g_friend');
@@ -298,66 +331,125 @@ void main() {
     ev.choices.firstWhere((ch) => ch.label.contains('Вежливо отказать')).apply(g);
     expect(g.skills[Skill.network], net0);
     expect(g.cash, cashStart);
+    expect(g.friendLoan, 0);
 
-    // Дали в долг при низких Связях: +0.1, но на получке деньги не возвращаются.
+    // Шанс возврата: 70% до Связей 4, +5 п.п. за уровень выше 4, максимум 90%.
+    expect(g.friendReturnChanceFor(0), closeTo(0.70, 1e-9));
+    expect(g.friendReturnChanceFor(4), closeTo(0.70, 1e-9));
+    expect(g.friendReturnChanceFor(4.5), closeTo(0.725, 1e-9));
+    expect(g.friendReturnChanceFor(6), closeTo(0.80, 1e-9));
+    expect(g.friendReturnChanceFor(10), closeTo(0.90, 1e-9), reason: 'потолок 90%');
+
+    // Сумма — 10% месячного дохода; срок возврата 1–3 мес.
     final g2 = newGame(byIso('CHE'), seed: 1);
     final cash20 = g2.cash;
-    ev = eventById(g2, 'g_friend');
     final sum = g2.monthlyIncome * Balance.friendLoanShare;
-    ev.choices.firstWhere((ch) => ch.label.contains('Дать в долг')).apply(g2);
+    ev = eventById(g2, 'g_friend');
+    expect(ev.choices.length, 3, reason: 'дать полную сумму, дать меньше, отказать');
+    ev.choices.firstWhere((ch) => ch.label == 'Дать ${fmtUsd(sum)}').apply(g2);
     expect(g2.cash, closeTo(cash20 - sum, 0.01));
     expect(g2.friendLoan, closeTo(sum, 0.01));
-    expect(g2.skills[Skill.network], 0.0, reason: 'заём другу не повышает навык — нет бесплатной прокачки');
-    payday(g2);
+    expect(g2.friendLoanChance, closeTo(0.70, 1e-9));
+    expect(g2.friendLoanDueMonth - g2.month, inInclusiveRange(1, 3));
+    expect(g2.availableEvents().any((e) => e.id == 'g_friend'), isFalse, reason: 'пока долг не закрыт, карточка не выпадает');
+
+    // Через 1–3 получки долг закрывается ровно один раз; карточка снова доступна.
+    for (var i = 0; i < 3 && g2.friendLoan > 0.01; i++) {
+      payday(g2);
+    }
     expect(g2.friendLoan, 0);
-    expect(g2.log.any((e) => e.text.contains('не смог вернуть долг')), isTrue);
-    expect(g2.lastLoanReturns, 0, reason: 'невозвращённый долг не считается возвратом');
+    expect(g2.availableEvents().any((e) => e.id == 'g_friend'), isTrue);
+    final settledLogs = g2.log.where((e) => e.text.contains('вернул долг') || e.text.contains('не смог вернуть долг'));
+    expect(settledLogs.length, 1, reason: 'долг закрывается один раз');
 
-    // Связи 4.5: долг возвращается на ближайшей получке и попадает в «возвраты долгов», а не в доход.
-    final g3 = newGame(byIso('CHE'), seed: 1);
-    g3.skills[Skill.network] = Balance.friendReturnNetwork;
-    final cashBefore = g3.cash;
-    ev = eventById(g3, 'g_friend');
-    ev.choices.firstWhere((ch) => ch.label.contains('Дать в долг')).apply(g3);
-    expect(g3.skills[Skill.network], closeTo(Balance.friendReturnNetwork, 1e-9));
-    expect(g3.cash, closeTo(cashBefore - sum, 0.01));
-    payday(g3);
-    expect(g3.friendLoan, 0);
-    expect(g3.log.any((e) => e.text.contains('вернул долг')), isTrue);
-    expect(g3.lastLoanReturns, closeTo(sum, 0.01), reason: 'возврат долга — отдельная строка отчёта');
-    final passiveAndSalary = g3.lastIncome;
-    expect(passiveAndSalary, lessThan(cashBefore)); // доход месяца — только оклад+пассив, без возврата долга
-    expect(g3.lastWindfallIncome, 0, reason: 'возврат долга не входит в разовые доходы');
+    int seedForFriend({required bool returned}) {
+      for (var seed = 1; seed < 400; seed++) {
+        final p = newGame(byIso('CHE'), seed: seed);
+        final e = eventById(p, 'g_friend');
+        e.choices.firstWhere((ch) => ch.label == 'Дать ${fmtUsd(sum)}').apply(p);
+        for (var i = 0; i < 3 && p.friendLoan > 0.01; i++) {
+          payday(p);
+        }
+        final got = p.log.any((l) => l.text.contains('вернул долг'));
+        if (got == returned) return seed;
+      }
+      throw StateError('seed not found');
+    }
 
-    // Сравнение с той же получкой без долга: вернувшаяся сумма действительно пришла.
-    final g4 = newGame(byIso('CHE'), seed: 1);
-    g4.skills[Skill.network] = 4.5;
-    g4.cash = cashBefore - sum;
-    payday(g4);
-    expect(g3.cash, closeTo(g4.cash + sum, 0.05));
+    // Возврат долга (Связи 6 → шанс 80%): деньги вернулись, это возврат своих средств, не доход.
+    final gRet = newGame(byIso('CHE'), seed: seedForFriend(returned: true));
+    gRet.skills[Skill.network] = Balance.cardPayCutSidejobNetwork;
+    ev = eventById(gRet, 'g_friend');
+    ev.choices.firstWhere((ch) => ch.label == 'Дать ${fmtUsd(sum)}').apply(gRet);
+    expect(gRet.friendLoanChance, closeTo(0.80, 1e-9));
+    for (var i = 0; i < 3 && gRet.friendLoan > 0.01; i++) {
+      payday(gRet);
+      if (gRet.friendLoan <= 0.01) {
+        expect(gRet.lastLoanReturns, closeTo(sum, 0.01), reason: 'возврат долга — отдельная строка отчёта');
+      }
+    }
+    expect(gRet.friendLoan, 0);
+    expect(gRet.log.any((e) => e.text.contains('вернул долг')), isTrue);
+    final lastRet = gRet.log.lastWhere((e) => e.text.contains('вернул долг'));
+    expect(lastRet.text, contains('не доход'));
 
-    // Наличных не хватает — варианта «Дать в долг» нет.
+    // Невозврат долга: деньги не вернулись и не считаются возвратом.
+    final gDef = newGame(byIso('CHE'), seed: seedForFriend(returned: false));
+    final cashDef = gDef.cash;
+    ev = eventById(gDef, 'g_friend');
+    ev.choices.firstWhere((ch) => ch.label == 'Дать ${fmtUsd(sum)}').apply(gDef);
+    for (var i = 0; i < 3 && gDef.friendLoan > 0.01; i++) {
+      payday(gDef);
+    }
+    expect(gDef.friendLoan, 0);
+    expect(gDef.log.any((e) => e.text.contains('не смог вернуть долг')), isTrue);
+    expect(gDef.log.any((e) => e.text.contains('вернул долг')), isFalse);
+    expect(cashDef, closeTo(cash20, 0.01), reason: 'долг не изменил стартовые наличные до выдачи');
+
+    // Наличных меньше половины суммы — только отказ; хватает на половину — «Дать меньше».
+    final gHalf = newGame(byIso('CHE'), seed: 1)..cash = sum * 0.6;
+    ev = eventById(gHalf, 'g_friend');
+    expect(ev.choices.length, 2);
+    expect(ev.choices.any((ch) => ch.label.contains('Дать меньше')), isTrue);
+    expect(ev.choices.any((ch) => ch.label == 'Дать ${fmtUsd(sum)}'), isFalse);
     final g5 = newGame(byIso('CHE'), seed: 1)..cash = 0;
     ev = eventById(g5, 'g_friend');
     expect(ev.choices.length, 1);
     expect(ev.choices.single.label, contains('Вежливо отказать'));
   });
 
-  test('рост цен: «Пересмотреть бюджет» снижает постоянные расходы, «Жить как раньше» — повышает', () {
+  test('рост расходов (v0.9, §4B): +2% базовых расходов на 2 мес.; Дисциплина ≥ 5 — −1% навсегда вместо шока', () {
     final g = newGame(byIso('CHE'), seed: 1);
     final base0 = g.baseExpenses;
+    final exp0 = g.monthlyExpenses;
     var ev = eventById(g, 'g_inflation');
+    expect(ev.choices.length, 1, reason: 'Дисциплина 0 < 5 — только принять рост');
     final stress0 = g.stress;
     ev.choices[0].apply(g);
-    expect(g.baseExpenses, closeTo(base0 * 0.97, 0.01));
-    expect(g.stress, closeTo(stress0 + 4, 0.01));
-    expect(g.skills[Skill.discipline], closeTo(0.1, 1e-9));
+    expect(g.baseExpenses, closeTo(base0, 0.01), reason: 'базовый расход не меняется — шок временный');
+    expect(g.monthlyExpenses, closeTo(exp0 + base0 * Balance.cardInflationShockPct / 100, 0.01));
+    expect(g.expenseShockMonths, Balance.cardInflationShockMonths);
+    expect(g.stress, closeTo(stress0 + 2, 0.01));
+    payday(g);
+    expect(g.expenseShockMonths, 1);
+    expect(g.expenseShockFactor, closeTo(1 + Balance.cardInflationShockPct / 100, 1e-9));
+    payday(g);
+    expect(g.expenseShockMonths, 0);
+    expect(g.expenseShockFactor, 1.0);
+    expect(g.log.any((e) => e.text.contains('Временный рост расходов закончился')), isTrue);
 
+    // Дисциплина ≥ 5: выбор «урезать необязательные траты» — −1% навсегда вместо шока.
     final g2 = newGame(byIso('CHE'), seed: 1);
+    g2.skills[Skill.discipline] = Balance.cardInflationCutDiscipline;
     final base20 = g2.baseExpenses;
     ev = eventById(g2, 'g_inflation');
+    expect(ev.choices.length, 2);
     ev.choices[1].apply(g2);
-    expect(g2.baseExpenses, closeTo(base20 * 1.04, 0.01));
+    expect(g2.baseExpenses, closeTo(base20 * (1 - Balance.cardInflationCutPct / 100), 0.01));
+    expect(g2.expenseShockMonths, 0);
+    expect(g2.monthlyExpenses, closeTo(base20 * (1 - Balance.cardInflationCutPct / 100) + g2.rentMonthly, 0.01));
+    expect(g2.skills[Skill.discipline], closeTo(Balance.cardInflationCutDiscipline + 0.1, 1e-9));
+    expect(g2.goodDecisions, 1);
   });
 
   test('КНДР «Рынок закрыли»: связи сохраняют сбережения, без связей — конкретный актив или ограничения', () {
@@ -477,12 +569,16 @@ void main() {
     expect(g.toggleInsurance(InsuranceKind.auto), isTrue);
     expect(g.insuranceCount, 1);
 
-    // Промо-ставка: +1.5 п.п. на 3 получки, затем возврат к базовой.
+    // Промо-ставка (v0.9, §4A): +1.5 п.п. на 3 получки; без грамотности комиссия 0.2% списывается.
     final gp = newGame(byIso('USA'), seed: 1)..deposit = 10000;
     final baseRate = gp.depositRateNow;
     eventById(gp, 'g_deposit_promo').choices.first.apply(gp);
+    expect(gp.deposit, closeTo(10000 * (1 - Balance.cardDepositPromoFeeShare), 0.01),
+        reason: 'Финграмотность 0 < 4: комиссия 0.2% списана со вклада');
     expect(gp.depositRateNow, closeTo(baseRate + Balance.depositPromoBonusPct, 1e-9));
     expect(gp.depositPromoMonths, Balance.depositPromoMonths);
+    expect(gp.depositPromoCooldown, Balance.cardDepositPromoCooldownMonths);
+    expect(gp.availableEvents().any((e) => e.id == 'g_deposit_promo'), isFalse, reason: 'промо уже активно');
     payday(gp);
     expect(gp.depositPromoMonths, 2);
     expect(gp.depositRateNow, closeTo(baseRate + Balance.depositPromoBonusPct, 1e-9));
@@ -492,8 +588,24 @@ void main() {
     expect(gp.depositPromoMonths, 0);
     expect(gp.depositRateNow, closeTo(baseRate, 1e-9));
     expect(gp.log.any((e) => e.text.contains('Промо-ставка')), isTrue);
+    expect(gp.availableEvents().any((e) => e.id == 'g_deposit_promo'), isFalse, reason: 'кулдаун 6 мес. ещё идёт');
+    payday(gp);
+    payday(gp);
+    payday(gp);
+    expect(gp.depositPromoCooldown, 0);
+    expect(gp.availableEvents().any((e) => e.id == 'g_deposit_promo'), isTrue, reason: 'через 6 мес. промо доступно снова');
 
-    // Временное снижение оклада: −15% на 2 получки, затем восстановление.
+    // Финграмотность ≥ 4: комиссия замечена и отменена, вклад цел, ФГ +0.1.
+    final gpLit = newGame(byIso('USA'), seed: 1)..deposit = 10000;
+    gpLit.skills[Skill.literacy] = Balance.cardDepositPromoFeeWaiveLiteracy;
+    final evPromoLit = eventById(gpLit, 'g_deposit_promo');
+    expect(evPromoLit.choices.first.label, contains('отменена'));
+    evPromoLit.choices.first.apply(gpLit);
+    expect(gpLit.deposit, 10000);
+    expect(gpLit.skills[Skill.literacy], closeTo(Balance.cardDepositPromoFeeWaiveLiteracy + 0.1, 1e-9));
+    expect(gpLit.depositRateNow, closeTo(baseRate + Balance.depositPromoBonusPct, 1e-9));
+
+    // Временное снижение оклада (v0.9, §4B): −15% на 2 получки, затем восстановление.
     final gc = newGame(byIso('USA'), seed: 1)..cash = 50000;
     final income0 = gc.monthlyIncome;
     eventById(gc, 'g_paycut').choices.first.apply(gc);
@@ -507,26 +619,65 @@ void main() {
     expect(gc.monthlyIncome, closeTo(income0, 5));
     expect(gc.log.any((e) => e.text.contains('Оклад восстановлен')), isTrue);
 
-    // «Отстоять оклад»: с Карьерой 5.0 сокращение не вводится.
-    final gc2 = newGame(byIso('USA'), seed: 1);
-    gc2.skills[Skill.career] = 5.0;
-    eventById(gc2, 'g_paycut').choices[1].apply(gc2);
+    // Карьера ≥ 5 сокращает срок до 1 мес.
+    final gc2 = newGame(byIso('USA'), seed: 1)..cash = 50000;
+    gc2.skills[Skill.career] = Balance.payCutKeepCareer;
+    final inc2 = gc2.monthlyIncome;
+    final evCut2 = eventById(gc2, 'g_paycut');
+    expect(evCut2.choices.single.label, contains('на 1 мес.'));
+    evCut2.choices.first.apply(gc2);
+    expect(gc2.payCutMonths, Balance.cardPayCutKeepMonths);
+    payday(gc2);
     expect(gc2.payCutMonths, 0);
-    expect(gc2.skills[Skill.career], closeTo(5.1, 1e-9));
+    expect(gc2.monthlyIncome, closeTo(inc2, 5));
 
-    // Дивиденды: +2% портфеля на счёт, портфель не меняется.
+    // Связи ≥ 6 открывают альтернативную подработку: разовый доход 0.3 оклада.
+    final gc3 = newGame(byIso('USA'), seed: 1)..cash = 50000;
+    gc3.skills[Skill.network] = Balance.cardPayCutSidejobNetwork;
+    final inc3 = gc3.monthlyIncome;
+    final evCut3 = eventById(gc3, 'g_paycut');
+    expect(evCut3.choices.length, 2);
+    final cash3 = gc3.cash;
+    evCut3.choices[1].apply(gc3);
+    expect(gc3.payCutMonths, Balance.payCutMonths);
+    expect(gc3.windfallMonth, closeTo(inc3 * Balance.cardPayCutSidejobIncomeShare, 0.01));
+    expect(gc3.cash, closeTo(cash3 + inc3 * Balance.cardPayCutSidejobIncomeShare, 0.01));
+    expect(gc3.goodDecisions, 1);
+
+    // Дивиденды (v0.9, §4A): 0.5% портфеля на счёт; при ФГ ≥ 5 — реинвестирование в акции.
     final gd = newGame(byIso('USA'), seed: 1)..stocks = 10000;
     final cash0 = gd.cash;
     eventById(gd, 'g_dividends').choices.single.apply(gd);
-    expect(gd.cash, closeTo(cash0 + 10000 * Balance.stockDividendPct / 100, 0.01));
+    expect(gd.cash, closeTo(cash0 + 10000 * Balance.cardDividendEventShare, 0.01));
     expect(gd.stocks, 10000);
+    final gdRe = newGame(byIso('USA'), seed: 1)..stocks = 10000;
+    gdRe.skills[Skill.literacy] = Balance.cardDividendReinvestLiteracy;
+    final cashRe = gdRe.cash;
+    final evDiv = eventById(gdRe, 'g_dividends');
+    expect(evDiv.choices.length, 2);
+    evDiv.choices[1].apply(gdRe);
+    expect(gdRe.cash, cashRe, reason: 'реинвестирование без налога и без зачисления на счёт');
+    expect(gdRe.stocks, closeTo(10000 * (1 + Balance.cardDividendEventShare), 0.01));
 
-    // Просадка портфеля: наличные не списываются, стоимость бумаг падает.
+    // Просадка портфеля: наличные не списываются; ФГ ≥ 5 — «не продавать панически» без стресса.
     final gs = newGame(byIso('USA'), seed: 1)..stocks = 10000;
     final cashS = gs.cash;
-    eventById(gs, 'g_stock_drop').choices.first.apply(gs);
+    final evDrop = eventById(gs, 'g_stock_drop');
+    final stressS = gs.stress;
+    expect(evDrop.choices.first.label, 'Переждать просадку');
+    evDrop.choices.first.apply(gs);
     expect(gs.cash, cashS, reason: 'просадка не трогает наличные');
     expect(gs.stocks, inInclusiveRange(10000 * (1 - Balance.stockDropMaxPct / 100), 10000 * (1 - Balance.stockDropMinPct / 100)));
+    expect(gs.stress, closeTo(stressS + 4, 0.01));
+    final gsCalm = newGame(byIso('USA'), seed: 1)..stocks = 10000;
+    gsCalm.skills[Skill.literacy] = Balance.cardStockDropCalmLiteracy;
+    final evCalm = eventById(gsCalm, 'g_stock_drop');
+    expect(evCalm.choices.first.label, contains('Не продавать панически'));
+    final stressCalm = gsCalm.stress;
+    evCalm.choices.first.apply(gsCalm);
+    expect(gsCalm.stress, closeTo(stressCalm, 1e-9));
+    expect(gsCalm.skills[Skill.literacy], closeTo(Balance.cardStockDropCalmLiteracy + 0.1, 1e-9));
+    expect(gsCalm.goodDecisions, 1);
 
     // Комиссия банка: спор при Финграмотности ≥ 4.5 отменяет списание, иначе вклад −1%.
     final gf = newGame(byIso('USA'), seed: 1)..deposit = 10000;
@@ -555,7 +706,26 @@ void main() {
       expect(sum, closeTo(1.0, 1e-9), reason: 'tier ${i + 1}: сумма весов категорий = 1');
     }
     expect(Balance.scamLossShare, (ev['scamLossShare'] as num).toDouble());
-    expect(Balance.friendReturnNetwork, (ev['friendReturnNetwork'] as num).toDouble());
+    final cards = bal['cards'] as Map<String, dynamic>;
+    expect(cards.length, 55, reason: '55 констант 18 карточек §4 (v0.9)');
+    expect(Balance.cardRaiseCareerThreshold, (cards['raiseCareerThreshold'] as num).toDouble());
+    expect(Balance.cardFriendReturnBaseChance, (cards['friendReturnBaseChance'] as num).toDouble());
+    expect(Balance.cardFriendReturnPerLevel, (cards['friendReturnPerLevel'] as num).toDouble());
+    expect(Balance.cardFriendReturnCap, (cards['friendReturnCap'] as num).toDouble());
+    expect(Balance.cardFriendLoanMinDelayMonths, (cards['friendLoanMinDelayMonths'] as num).toInt());
+    expect(Balance.cardPhishingLossChanceLow, (cards['phishingLossChanceLow'] as num).toDouble());
+    expect(Balance.cardPhishingLossChanceMid, (cards['phishingLossChanceMid'] as num).toDouble());
+    expect(Balance.cardPhishingLossChanceHigh, (cards['phishingLossChanceHigh'] as num).toDouble());
+    expect(Balance.cardMedicalBillBaseShare, (cards['medicalBillBaseShare'] as num).toDouble());
+    expect(Balance.cardRepairDiscountPct, (cards['repairDiscountPct'] as num).toDouble());
+    expect(Balance.cardInflationShockMonths, (cards['inflationShockMonths'] as num).toInt());
+    expect(Balance.cardCreditOfferDisciplineRisk, (cards['creditOfferDisciplineRisk'] as num).toDouble());
+    final unitMap = ((bal['units'] as Map<String, dynamic>)['map'] as Map<String, dynamic>).keys.toSet();
+    for (final k in cards.keys) {
+      expect(unitMap.contains('cards.$k'), isTrue, reason: 'units: нет единицы для cards.$k');
+    }
+    expect(unitMap.contains('events.friendReturnNetwork'), isFalse, reason: 'старая константа удалена в v0.9');
+    expect(Balance.eventCardWeights.length, 63, reason: '63 карточки получили явные веса в events.cardWeights');
     final car = bal['car'] as Map<String, dynamic>;
     expect(Balance.carPriceIncomeMult, (car['priceIncomeMult'] as num).toDouble());
     expect(Balance.carOwnershipCostPct, (car['ownershipCostPct'] as num).toDouble());
@@ -580,7 +750,7 @@ void main() {
 
     final csv = File('../data/dependencies.csv').readAsStringSync().trim().split('\n');
     final ids = csv.skip(1).where((l) => l.trim().isNotEmpty).map((l) => l.split(',').first.trim()).toSet();
-    for (var i = 48; i <= 94; i++) {
+    for (var i = 48; i <= 120; i++) {
       expect(ids, contains('D$i'), reason: 'в реестре нет ребра D$i');
     }
     for (final line in csv.skip(1).where((l) => l.trim().isNotEmpty)) {

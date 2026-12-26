@@ -12,7 +12,7 @@ Country byIso(String iso) => kCountries.firstWhere((c) => c.iso == iso);
 
 /// Прожить один месяц: встать на 8 и бросить 2 → получка на 10 (без карточки клетки).
 void advanceMonth(GameState g) {
-  g.boardPos = 8;
+  g.boardPos = 5;
   g.rollBoardDice(forced: 2); // 8 → 10: клетка назначения сама «Получка», карточка не тянется
   if (g.boardCard != null) g.resolveBoardCard(1);
 }
@@ -42,33 +42,33 @@ void main() {
 
   test('двухфазный бросок: rollDiceOnly не двигает фишку, advanceBoard двигает и разыгрывает клетку', () {
     final g = newGame(byIso('USA'), seed: 1);
-    g.boardPos = 8;
+    g.boardPos = 5;
     final steps = g.rollDiceOnly(forced: 3);
     expect(steps, 3);
-    expect(g.boardPos, 8, reason: 'rollDiceOnly только бросает кубик');
+    expect(g.boardPos, 5, reason: 'rollDiceOnly только бросает кубик');
     expect(g.month, 0);
     expect(g.boardCard, isNull);
     g.advanceBoard(steps);
-    expect(g.boardPos, 11);
-    expect(g.month, 1, reason: 'получка на 10 срабатывает при движении');
-    expect(g.boardCard, isNotNull, reason: 'клетка 11 — событие');
+    expect(g.boardPos, 8);
+    expect(g.month, 1, reason: 'получка на 7 срабатывает при прохождении');
+    expect(g.boardCard, isNotNull, reason: 'клетка 8 — сделка');
   });
 
   test('получка срабатывает и при остановке, и при прохождении мимо', () {
     final g = newGame(byIso('USA'), seed: 1);
-    g.boardPos = 8;
+    g.boardPos = 5;
     final cashBefore = g.cash;
     final res = g.rollBoardDice(forced: 3);
     expect(res, 3);
-    expect(g.boardPos, 11);
+    expect(g.boardPos, 8);
     expect(g.month, 1, reason: 'получка должна сработать при прохождении');
     expect(g.cash, greaterThan(cashBefore));
-    expect(g.boardCard, isNotNull, reason: 'клетка 11 — сделка');
+    expect(g.boardCard, isNotNull, reason: 'клетка 8 — сделка');
 
     final g2 = newGame(byIso('USA'), seed: 1);
-    g2.boardPos = 8;
+    g2.boardPos = 5;
     g2.rollBoardDice(forced: 2);
-    expect(g2.boardPos, 10);
+    expect(g2.boardPos, 7);
     expect(g2.month, 1);
     expect(g2.boardCard, isNull);
 
@@ -383,9 +383,9 @@ void main() {
     double runYearBump(GameState s) {
       s.month = 12;
       s.skills[Skill.career] = 10.0;
-      s.boardPos = 8;
+      s.boardPos = 5;
       final before = s.monthlyIncome;
-      s.rollBoardDice(forced: 3);
+      s.rollBoardDice(forced: 2);
       return s.monthlyIncome / before;
     }
 
@@ -641,8 +641,8 @@ void main() {
 
   test('пассивный доход больше расходов = финансовая свобода', () {
     final g = newGame(byIso('RUS'), seed: 4);
-    g.boardPos = 8;
-    g.rollBoardDice(forced: 3);
+    g.boardPos = 5;
+    g.rollBoardDice(forced: 2);
     if (g.boardCard != null) g.resolveBoardCard(1);
     g.deposit = 2000000;
     expect(g.study(Skill.literacy, 0.5), isTrue);
@@ -650,59 +650,54 @@ void main() {
     expect(g.finished, isTrue);
   });
 
-  test('переговоры о повышении: кулдаун 12 мес, порог, +8% / +12%, гендерный порог', () {
+  test('повышение / премия (v0.9, §4A): кулдаун 12 мес, проверка Карьеры против порога 4, +5% или бонус 0.2 оклада', () {
     final g = newGame(byIso('USA'), seed: 1);
-    g.skills[Skill.career] = 4.5;
-    g.skills[Skill.charisma] = 4.5;
     expect(buildEventDeck(g).any((e) => e.id == 'g_raise'), isTrue);
     g.lastRaiseMonth = 0;
     expect(buildEventDeck(g).any((e) => e.id == 'g_raise'), isFalse, reason: 'кулдаун 12 мес');
     g.month = 12;
     expect(buildEventDeck(g).any((e) => e.id == 'g_raise'), isTrue);
 
-    // Успешные переговоры: (6.5 + 6.5)/2 = 6.5 ≥ 6.0 → +12%.
-    final g2 = newGame(byIso('USA'), seed: 1);
-    g2.month = 12;
-    g2.cash = 10000;
-    g2.skills[Skill.career] = 6.5;
-    g2.skills[Skill.charisma] = 6.5;
-    final before = g2.monthlyIncome;
-    final ev = buildEventDeck(g2).firstWhere((e) => e.id == 'g_raise');
-    ev.choices[1].apply(g2);
-    expect(g2.lastRaiseMonth, 12);
-    expect(g2.monthlyIncome, closeTo(before * 1.12, 0.01));
-    expect(g2.actionsLeft, 2, reason: 'выбор в событии не тратит действия');
+    // Формула проверки: 35% + 10 п.п. за уровень выше порога 4, 15…85%.
+    final probe = newGame(byIso('USA'), seed: 1);
+    expect(probe.skillChance(Skill.career, Balance.cardRaiseCareerThreshold), closeTo(0.15, 1e-9));
+    probe.skills[Skill.career] = 4.0;
+    expect(probe.skillChance(Skill.career, Balance.cardRaiseCareerThreshold), closeTo(0.35, 1e-9));
+    probe.skills[Skill.career] = 9.5;
+    expect(probe.skillChance(Skill.career, Balance.cardRaiseCareerThreshold), closeTo(0.85, 1e-9), reason: 'потолок 85%');
 
-    // Провал: 4.5 < 6.0 → −0.2 карьеры, −0.1 харизмы, штраф.
-    final g3 = newGame(byIso('USA'), seed: 1);
-    g3.month = 3;
-    g3.skills[Skill.career] = 4.5;
-    g3.skills[Skill.charisma] = 4.5;
-    final before3 = g3.monthlyIncome;
-    buildEventDeck(g3).firstWhere((e) => e.id == 'g_raise').choices[1].apply(g3);
-    expect(g3.monthlyIncome, closeTo(before3, 0.001));
-    expect(g3.skills[Skill.career], closeTo(4.3, 1e-9));
-    expect(g3.skills[Skill.charisma], closeTo(4.4, 1e-9));
-    expect(g3.badDecisions, 1);
-    expect(g3.lastRaiseMonth, 3);
+    GameState raiseWith({required bool wantRaised}) {
+      for (var seed = 1; seed < 300; seed++) {
+        final g2 = newGame(byIso('USA'), seed: seed);
+        g2.month = 12;
+        g2.skills[Skill.career] = 9.5;
+        final before = g2.monthlyIncome;
+        final ev = buildEventDeck(g2).firstWhere((e) => e.id == 'g_raise');
+        ev.choices.first.apply(g2);
+        final raised = g2.monthlyIncome > before + 0.01;
+        if (raised == wantRaised) return g2;
+      }
+      throw StateError('seed not found');
+    }
 
-    // Для женщины в Египте порог выше: (6.0 + 6.0)/2 = 6.0 не проходит, а у мужчины — проходит.
-    final male = newGame(byIso('EGY'), gender: Gender.male, seed: 1);
-    male.month = 12;
-    male.skills[Skill.career] = 6.0;
-    male.skills[Skill.charisma] = 6.0;
-    final maleBefore = male.monthlyIncome;
-    buildEventDeck(male).firstWhere((e) => e.id == 'g_raise').choices[1].apply(male);
-    expect(male.monthlyIncome, greaterThan(maleBefore));
+    final baseIncome = newGame(byIso('USA'), seed: 1).monthlyIncome;
 
-    final female = newGame(byIso('EGY'), gender: Gender.female, seed: 1);
-    female.month = 12;
-    female.skills[Skill.career] = 6.0;
-    female.skills[Skill.charisma] = 6.0;
-    final femaleBefore = female.monthlyIncome;
-    buildEventDeck(female).firstWhere((e) => e.id == 'g_raise').choices[1].apply(female);
-    expect(female.monthlyIncome, closeTo(femaleBefore, 0.001));
-    expect(female.skills[Skill.career], closeTo(5.8, 1e-9));
+    // Успех: оклад +5% навсегда, Карьера +0.1, кулдаун запущен, действие не потрачено.
+    final ok = raiseWith(wantRaised: true);
+    expect(ok.monthlyIncome, closeTo(baseIncome * 1.05, 0.05));
+    expect(ok.skills[Skill.career], closeTo(9.6, 1e-9));
+    expect(ok.lastRaiseMonth, 12);
+    expect(ok.actionsLeft, Balance.actionsPerMonth, reason: 'выбор в событии не тратит действия');
+    expect(ok.goodDecisions, 1);
+    expect(ok.windfallMonth, closeTo(0, 0.01), reason: 'при успехе разового бонуса нет');
+
+    // Провал: оклад не меняется, разовый бонус 0.2 месячного оклада после налогов.
+    final fail = raiseWith(wantRaised: false);
+    expect(fail.monthlyIncome, closeTo(baseIncome, 0.01));
+    expect(fail.skills[Skill.career], closeTo(9.5, 1e-9));
+    expect(fail.lastRaiseMonth, 12);
+    expect(fail.windfallMonth, closeTo(baseIncome * Balance.cardRaiseFailBonusIncomeShare, 0.01));
+    expect(fail.goodDecisions, 0);
   });
 
   test('все страны имеют корректные параметры, навыков 7, β = расходы/доход в (0, 1]', () {

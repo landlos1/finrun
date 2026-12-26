@@ -181,16 +181,18 @@ void main() {
     final seen = <String, GameEvent>{};
     for (final c in kCountries) {
       for (final expanded in [false, true]) {
-        final g = richState(c, expanded: expanded);
-        for (final e in buildEventDeck(g)) {
-          expect(e.weight, greaterThan(0), reason: '${e.id}: вес должен быть положительным');
-          expect(Balance.eventCardWeights.containsKey(e.id), isTrue, reason: '${e.id}: нет явного веса в balance.json → events.cardWeights');
-          expect(e.weight, closeTo(Balance.eventCardWeights[e.id]!, 1e-9), reason: '${e.id}: вес карточки должен совпадать с balance.json');
-          seen[e.id] = e;
+        // Богатое состояние + состояние без наличных (открывает g_credit_offer).
+        for (final g in [richState(c, expanded: expanded), richState(c, expanded: expanded)..cash = 0]) {
+          for (final e in buildEventDeck(g)) {
+            expect(e.weight, greaterThan(0), reason: '${e.id}: вес должен быть положительным');
+            expect(Balance.eventCardWeights.containsKey(e.id), isTrue, reason: '${e.id}: нет явного веса в balance.json → events.cardWeights');
+            expect(e.weight, closeTo(Balance.eventCardWeights[e.id]!, 1e-9), reason: '${e.id}: вес карточки должен совпадать с balance.json');
+            seen[e.id] = e;
+          }
         }
       }
     }
-    expect(seen.length, 56, reason: 'все 56 карточек каталога имеют явный вес');
+    expect(seen.length, 63, reason: 'все 63 карточки каталога (56 + 7 новых v0.9) имеют явный вес');
     expect(Balance.eventCardWeights.keys.toSet(), seen.keys.toSet(), reason: 'в events.cardWeights нет лишних или забытых id');
     for (final tone in EventTone.values) {
       final cards = seen.values.where((e) => e.tone == tone).toList();

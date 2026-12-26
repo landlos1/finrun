@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 Country byIso(String iso) => kCountries.firstWhere((c) => c.iso == iso);
 
 void advanceMonth(GameState g) {
-  g.boardPos = 8;
+  g.boardPos = 5;
   g.rollBoardDice(forced: 2);
   if (g.boardCard != null) g.resolveBoardCard(1);
 }

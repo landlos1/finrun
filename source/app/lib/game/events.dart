@@ -31,6 +31,7 @@ List<EventChoice> _billChoices(
   required String reason,
   required void Function(GameState g) onPaid,
   double installmentPct = 0.15,
+  void Function(GameState g)? beforePay,
 }) {
   final out = <EventChoice>[];
   if (amount <= 0.01) {
@@ -41,6 +42,7 @@ List<EventChoice> _billChoices(
     out.add(EventChoice(
       '$payLabel наличными (${fmtUsd(amount)})',
       (g2) {
+        beforePay?.call(g2);
         g2.payFromCash(amount, reason: reason);
         onPaid(g2);
       },
@@ -51,6 +53,7 @@ List<EventChoice> _billChoices(
     out.add(EventChoice(
       '$payLabel с продажей активов (${fmtUsd(amount)})',
       (g2) {
+        beforePay?.call(g2);
         g2.payFromAssets(amount, reason: reason);
         onPaid(g2);
       },
@@ -69,6 +72,7 @@ List<EventChoice> _billChoices(
       out.add(EventChoice(
         'Взять кредит банка и оплатить (${fmtUsd(shortfall)} на ${offer.termMonths} мес.)',
         (g2) {
+          beforePay?.call(g2);
           if (g2.payWithBankLoan(amount, termMonths: offer.termMonths, reason: reason)) {
             onPaid(g2);
           } else {
@@ -85,6 +89,7 @@ List<EventChoice> _billChoices(
   out.add(EventChoice(
     'Оформить рассрочку (+${(installmentPct * 100).round()}%)',
     (g2) {
+      beforePay?.call(g2);
       g2.consumerDebt += amount * (1 + installmentPct);
       g2.addStress(12, reason: 'долг: $reason');
       g2.badDecisions++;
@@ -188,7 +193,8 @@ GameEvent _healthEvent(GameState g,
   final covered = _coveredFor(g, InsuranceKind.health, gross);
   final net = gross - covered;
   final text = '$lead ${fmtUsd(gross)}. Полис «Здоровье»: ${insured ? 'активен — покроет ${fmtUsd(covered)} (франшиза ${fmtUsd(g.insuranceDeductible)}), на вас ${fmtUsd(net)}' : 'не активен — платить всё самим'}. '
-      'Варианты оплаты показывают, что именно спишется: наличные, продажа активов, рассрочка или неоплаченные счета.';
+      'Варианты оплаты показывают, что именно спишется: наличные, продажа активов, рассрочка или неоплаченные счета. '
+      'Устойчивость смягчает стресс, но не сумму счёта.';
   return GameEvent(
     id: id,
     title: title,
@@ -264,21 +270,22 @@ List<GameEvent> buildEventDeck(GameState g) {
   // ---------- ОБЩИЕ ----------
   // Медицина: в США отдельная национальная карточка us_medical — общую не дублируем.
   if (c.iso != 'USA') {
+    final medBill = g.baseExpenses * Balance.cardMedicalBillBaseShare;
     if (g.expanded) {
       deck.add(_healthEvent(g,
           id: 'g_medical',
           title: 'Болезнь или травма',
           lead: 'Внезапно понадобилась помощь врача. Счёт — около',
-          gross: g.monthlyExpenses * 0.7,
+          gross: medBill,
           concept: 'Медицинские расходы и подушка безопасности'));
     } else {
-      final cost = g.monthlyExpenses * 0.7;
+      final cost = medBill;
       deck.add(GameEvent(
         id: 'g_medical',
         weight: _w('g_medical'),
         title: 'Болезнь или травма',
-        text: 'Внезапно понадобилась помощь врача. Счёт — около ${fmtUsd(cost)}. '
-            'Оплата — наличными, с продажей активов (вклад/акции/золото со спредами) или в рассрочку (+15%).',
+        text: 'Внезапно понадобилась помощь врача. Счёт — около ${fmtUsd(cost)} (${(Balance.cardMedicalBillBaseShare * 100).round()}% базовых расходов). '
+            'Оплата — наличными, с продажей активов (вклад/акции/золото со спредами) или в рассрочку (+15%). Устойчивость смягчает стресс, но не сумму счёта.',
         tone: EventTone.negative,
         heavy: true,
         concept: 'Медицинские расходы и подушка безопасности',
@@ -293,74 +300,101 @@ List<GameEvent> buildEventDeck(GameState g) {
     }
   }
 
-  final sidejobPay = g.monthlyIncome * (g.skills[Skill.initiative]! >= 4.5 ? 0.3 : 0.15);
+  // Заказ / рекомендация (v0.9, §4A): позитивная карточка; доступна при Инициативе
+  // или Связях ≥ 2 и наличии работы/бизнеса; доход 0.25 оклада (0.4 при навыке ≥ 5).
+  final orderBestSkill = math.max(g.skills[Skill.initiative]!, g.skills[Skill.network]!);
+  final orderHigh = orderBestSkill >= Balance.cardOrderSkillHigh;
+  final orderShare = orderHigh ? Balance.cardOrderIncomeHighShare : Balance.cardOrderIncomeShare;
+  final orderPay = g.monthlyIncome * orderShare;
   deck.add(GameEvent(
     id: 'g_sidejob',
     weight: _w('g_sidejob'),
-    title: 'Предложение подработки',
-    text: 'Знакомый ищет человека на подработку. Твоя инициативность: ${g.skills[Skill.initiative]!.toStringAsFixed(1)} из 10. '
-        'Оплата — ${fmtUsd(sidejobPay)} после налогов.',
-    tone: EventTone.choice,
-    concept: 'Дополнительный доход и баланс с отдыхом',
+    title: 'Заказ по рекомендации',
+    text: 'Знакомые рекомендуют вас клиенту: есть разовый заказ на ${fmtUsd(orderPay)} после налогов '
+        '(${(orderShare * 100).round()}% месячного дохода). Лучший навык — Инициативность/Связи ${orderBestSkill.toStringAsFixed(1)} из 10: '
+        'при ≥ ${Balance.cardOrderSkillHigh.round()} заказ крупнее (${(Balance.cardOrderIncomeHighShare * 100).round()}% оклада).',
+    tone: EventTone.positive,
+    available: (g) =>
+        math.max(g.skills[Skill.initiative]!, g.skills[Skill.network]!) >= Balance.cardOrderSkillMin &&
+        (g.businesses.isNotEmpty || g.monthlyIncome > 1),
+    requires: 'Инициативность или Связи ≥ ${Balance.cardOrderSkillMin.round()} · есть работа или бизнес',
+    concept: 'Заказы, рекомендации и репутация',
     choices: [
-      EventChoice(
-        'Взяться за подработку',
-        (g) {
-          final k = g.skills[Skill.initiative]! >= 4.5 ? 0.3 : 0.15;
-          g.creditOneOff(g.monthlyIncome * k, kind: 'work', reason: 'подработка');
-          g.skills[Skill.initiative] = math.min(10, g.skills[Skill.initiative]! + 0.1);
-          g.skills[Skill.resilience] = math.max(0, g.skills[Skill.resilience]! - 0.1);
-          g.addStress(6, reason: 'подработка');
-        },
-        hint: 'Разовый доход ${fmtUsd(sidejobPay)} после налогов · Инициативность +0.1 · Устойчивость −0.1 · стресс +6',
-        result: 'Подработка оплачена (разовый доход после налогов).',
-      ),
-      EventChoice('Отдохнуть', (g) {
-        g.skills[Skill.resilience] = math.min(10, g.skills[Skill.resilience]! + 0.1);
-        g.addStress(-6, reason: 'отдых');
-      }, hint: 'Стресс −6 · Устойчивость +0.1', result: 'Выбрал отдых.'),
+      EventChoice('Взять заказ (+${fmtUsd(orderPay)})', (g) {
+        final best = math.max(g.skills[Skill.initiative]!, g.skills[Skill.network]!);
+        final pay = g.monthlyIncome * (best >= Balance.cardOrderSkillHigh ? Balance.cardOrderIncomeHighShare : Balance.cardOrderIncomeShare);
+        g.creditOneOff(pay, kind: 'work', reason: 'заказ по рекомендации');
+        g.addStress(2, reason: 'заказ');
+        g.goodDecisions++;
+      }, hint: 'Разовый доход ${fmtUsd(orderPay)} после налогов · стресс +2 · при навыке ≥ ${Balance.cardOrderSkillHigh.round()} — ${(Balance.cardOrderIncomeHighShare * 100).round()}% оклада', result: 'Заказ выполнен: разовый доход после налогов.'),
+      EventChoice('Отказаться', (g) {}, hint: 'Без изменений', result: 'От заказа отказались.'),
     ],
   ));
 
-  if (g.skills[Skill.career]! >= 4.0 && g.month - g.lastRaiseMonth >= Balance.negotiationCooldownMonths) {
-    final talent = (g.skills[Skill.career]! + g.skills[Skill.charisma]!) / 2;
-    final threshold = g.negotiateThreshold;
+  // Подработка на машине (v0.9, §4C): есть исправная машина и 1 свободное действие;
+  // такси 0.19× оклада, курьер 0.17× (после топлива/износа); Инициатива ≥ 5 → +20%.
+  final carJobBonus = g.sidejobInitiativeFactor;
+  final carTaxiNet = (g.taxiGross - g.taxiCosts) * carJobBonus;
+  final carCourierNet = (g.courierGross - g.courierCosts) * carJobBonus;
+  final carJobBoost = carJobBonus > 1.0001 ? ' (Инициатива ≥ ${Balance.carSidejobInitiativeThreshold.round()}: +${((carJobBonus - 1) * 100).round()}%)' : '';
+  deck.add(GameEvent(
+    id: 'g_car_job',
+    weight: _w('g_car_job'),
+    title: 'Подработка на машине',
+    text: 'Есть свободное время и исправная машина (1 действие). Такси: доход ${fmtUsd(g.taxiGross)} − топливо/износ ${fmtUsd(g.taxiCosts)} = ${fmtUsd(g.taxiGross - g.taxiCosts)} чистыми$carJobBoost → ${fmtUsd(carTaxiNet)}. '
+        'Курьер: ${fmtUsd(g.courierGross)} − ${fmtUsd(g.courierCosts)} = ${fmtUsd(g.courierGross - g.courierCosts)}$carJobBoost → ${fmtUsd(carCourierNet)}. '
+        'Оплата разовая, после налогов; в пассив и цель свободы не входит.',
+    tone: EventTone.choice,
+    available: (g) => g.hasCar && g.carBrokenMonths == 0 && g.actionsLeft > 0 && g.monthlyIncome > 1,
+    requires: 'Есть исправная машина и 1 свободное действие',
+    concept: 'Активная подработка: время в деньги',
+    choices: [
+      EventChoice('Поработать в такси (+${fmtUsd(carTaxiNet)})', (g) {
+        g.runTaxi(insideEvent: true);
+      }, hint: '1 действие · чистыми ${fmtUsd(carTaxiNet)} после налогов$carJobBoost · расход топлива и износ уже учтены', result: 'Смена в такси оплачена.'),
+      EventChoice('Поработать курьером (+${fmtUsd(carCourierNet)})', (g) {
+        g.runCourier(insideEvent: true);
+      }, hint: '1 действие · чистыми ${fmtUsd(carCourierNet)} после налогов$carJobBoost · расход топлива и износ уже учтены', result: 'Смена курьером оплачена.'),
+      EventChoice('Отдохнуть', (g) {}, hint: 'Без изменений · действие сохраняется', result: 'Решили не подрабатывать.'),
+    ],
+  ));
+
+  // Повышение / премия (v0.9, §4A): есть работа; проверка Карьеры против порога 4
+  // (шанс 35% + 10 п.п. за уровень выше порога, 15…85%): успех — оклад +5% навсегда,
+  // провал — только разовый бонус 0.2× месячного оклада. Не чаще раза в 12 мес.
+  final raiseThreshold = Balance.cardRaiseCareerThreshold;
+  final raiseChance = (g.skillChance(Skill.career, raiseThreshold) * 100).round();
+  final raiseBonus = g.monthlyIncome * Balance.cardRaiseFailBonusIncomeShare;
+  if (g.monthlyIncome > 1 && g.month - g.lastRaiseMonth >= Balance.negotiationCooldownMonths) {
     deck.add(GameEvent(
       id: 'g_raise',
       weight: _w('g_raise'),
-      title: 'Повышение зарплаты',
-      text: 'Начальник оценил твою работу: предлагают рост дохода на 8%. '
-          'Можно попросить +12% — порог переговоров ${threshold.toStringAsFixed(1)} (карьера + харизма: ${talent.toStringAsFixed(1)}). '
-          'Следующее предложение — не раньше чем через ${Balance.negotiationCooldownMonths} мес.',
+      title: 'Повышение / премия',
+      text: 'Начальник оценил работу: можно попросить повышение оклада на ${Balance.cardRaiseSalaryPct.round()}% навсегда. '
+          'Проверка Карьеры против порога ${raiseThreshold.toStringAsFixed(1)} (сейчас ${g.skills[Skill.career]!.toStringAsFixed(1)}, шанс успеха $raiseChance%): '
+          'при успехе оклад +${Balance.cardRaiseSalaryPct.round()}% навсегда, при неудаче — только разовый бонус ${fmtUsd(raiseBonus)} '
+          '(${(Balance.cardRaiseFailBonusIncomeShare * 100).round()}% месячного оклада) после налогов. Следующая попытка — не раньше чем через ${Balance.negotiationCooldownMonths} мес.',
       tone: EventTone.positive,
-      requires: 'Карьера ≥ 4.0; не чаще раза в ${Balance.negotiationCooldownMonths} мес',
-      concept: 'Переговоры о зарплате',
+      available: (g) => g.monthlyIncome > 1 && g.month - g.lastRaiseMonth >= Balance.negotiationCooldownMonths,
+      requires: 'Есть работа; не чаще раза в ${Balance.negotiationCooldownMonths} мес',
+      concept: 'Переговоры о повышении и премия',
       choices: [
-        EventChoice(
-          'Согласиться (+8%)',
-          (g) {
-            g.lastRaiseMonth = g.month;
-            g.raiseSalary(1.08);
-            g.skills[Skill.career] = math.min(10, g.skills[Skill.career]! + 0.2);
-            g.addStress(-2, reason: 'повышение');
-            g.goodDecisions++;
-          },
-          hint: 'Оклад +8% навсегда · Карьера +0.2 · стресс −2',
-          result: 'Доход вырос на 8%.',
-        ),
-        EventChoice('Попросить больше (+12%)', (g) {
+        EventChoice('Попросить повышение (шанс $raiseChance%)', (g) {
+          final t = Balance.cardRaiseCareerThreshold;
           g.lastRaiseMonth = g.month;
-          final t = (g.skills[Skill.career]! + g.skills[Skill.charisma]!) / 2;
-          if (t >= g.negotiateThreshold) {
-            g.raiseSalary(1.12);
+          final ok = g.rollSkill(Skill.career, t);
+          if (ok) {
+            g.logSkillCheck(Skill.career, t, true, 'оклад +${Balance.cardRaiseSalaryPct.round()}% навсегда, Карьера +0.1');
+            g.raiseSalary(1 + Balance.cardRaiseSalaryPct / 100);
+            g.skills[Skill.career] = math.min(10, g.skills[Skill.career]! + 0.1);
             g.goodDecisions++;
           } else {
-            g.skills[Skill.career] = math.max(0, g.skills[Skill.career]! - 0.2);
-            g.skills[Skill.charisma] = math.max(0, g.skills[Skill.charisma]! - 0.1);
-            g.addStress(8, reason: 'неудачные переговоры');
-            g.badDecisions++;
+            final bonus = g.monthlyIncome * Balance.cardRaiseFailBonusIncomeShare;
+            g.logSkillCheck(Skill.career, t, false, 'повышения нет; разовый бонус ${fmtUsd(bonus)} после налогов');
+            g.creditOneOff(bonus, kind: 'work', reason: 'бонус вместо повышения');
           }
-        }, hint: 'Успех при (Карьера+Харизма)/2 ≥ ${threshold.toStringAsFixed(1)}: оклад +12% · провал: Карьера −0.2, Харизма −0.1, стресс +8', result: 'Итог переговоров о зарплате (карьера + харизма против порога).'),
+        }, hint: 'Шанс $raiseChance% (Карьера против порога ${raiseThreshold.toStringAsFixed(1)}) · успех: оклад +${Balance.cardRaiseSalaryPct.round()}% навсегда, Карьера +0.1 · неудача: разовый бонус ${fmtUsd(raiseBonus)} после налогов', result: 'Итог разговора о повышении (проверка Карьеры).'),
+        EventChoice('Не просить сейчас', (g) {}, hint: 'Без изменений · кулдаун не тратится', result: 'Решили не просить повышение.'),
       ],
     ));
   }
@@ -407,96 +441,170 @@ List<GameEvent> buildEventDeck(GameState g) {
     ],
   ));
 
-  // Мошенничество: безопасная проверка всегда доступна, навык влияет только на рискованный вариант.
-  // Проигрыш списывает долю ТОЛЬКО с наличных и вклада (акции и золото не трогаются).
+  // Фишинговый звонок (v0.9, §4B): негатив; шанс потери зависит от Финграмотности:
+  // < 4 → 35%, 4…6.99 → 15%, ≥ 7 → 5% (доля потери — scamLossShare от наличных и вклада).
+  // Проверка по официальному номеру всегда без потерь; акции и золото не затрагиваются.
+  final phishLoss = (g.cash + g.deposit) * Balance.scamLossShare;
+  final phishChance = g.phishingLossChance;
+  final phishChancePct = (phishChance * 100).round();
   deck.add(GameEvent(
     id: 'g_scam',
     weight: _w('g_scam'),
-    title: 'Звонок «из банка»',
-    text: 'Незнакомец представляется сотрудником банка и просит перевести деньги «на безопасный счёт». '
-        'Можно перезвонить в банк по официальному номеру (безопасно) или попробовать распознать уловку самому по разговору: '
-        'при Финграмотности ≥ ${Balance.scamThreshold.toStringAsFixed(1)} обман раскроется; иначе спишется ${(Balance.scamLossShare * 100).round()}% накоплений '
-        '(только наличные и вклад; акции и золото не трогаются).',
-    tone: EventTone.choice,
-    concept: 'Мошенничество: проверка информации',
+    title: 'Фишинговый звонок',
+    text: 'Незнакомец представляется сотрудником банка и просит перевести деньги «на безопасный счёт» или назвать код. '
+        'Проверка по официальному номеру банка всегда без потерь. Если поверить звонящему, риск потерять ${(Balance.scamLossShare * 100).round()}% наличных и вклада '
+        '(${fmtUsd(phishLoss)}) составляет $phishChancePct% при вашей Финграмотности ${g.skills[Skill.literacy]!.toStringAsFixed(1)} '
+        '(< ${Balance.cardPhishingLiteracyMid.round()} → ${(Balance.cardPhishingLossChanceLow * 100).round()}%, ≥ ${Balance.cardPhishingLiteracyMid.round()} → ${(Balance.cardPhishingLossChanceMid * 100).round()}%, ≥ ${Balance.cardPhishingLiteracyHigh.round()} → ${(Balance.cardPhishingLossChanceHigh * 100).round()}%). '
+        'Акции и золото не затрагиваются.',
+    tone: EventTone.negative,
+    available: (g) => g.cash + g.deposit > 1,
+    requires: 'Есть наличные или вклад',
+    concept: 'Мошенничество: фишинг и проверка информации',
     choices: [
-      EventChoice(
-        'Перезвонить в банк по официальному номеру',
-        (g) {
-          g.skills[Skill.literacy] = math.min(10, g.skills[Skill.literacy]! + 0.1);
+      EventChoice('Проверить по официальному номеру', (g) {
+        g.skills[Skill.literacy] = math.min(10, g.skills[Skill.literacy]! + 0.1);
+        g.goodDecisions++;
+      }, hint: 'Безопасно · без потерь · Финграмотность +0.1', result: 'В банке подтвердили: звонок мошеннический. Потерь нет, Финграмотность +0.1.'),
+      EventChoice('Поверить звонящему (риск $phishChancePct%)', (g) {
+        final p = g.phishingLossChance;
+        if (g.rng.nextDouble() < p) {
+          final lost = g.loseToScam(Balance.scamLossShare, reason: 'фишинговый звонок');
+          g.addStress(6, reason: 'мошенники');
+          g.badDecisions++;
+          g.log.add(GameLogEntry(g.month, 'Фишинг: мошенники списали ${fmtUsd(lost)} (риск ${(p * 100).round()}% сработал).', 'expense'));
+        } else {
           g.goodDecisions++;
-        },
-        hint: 'Безопасно · Финграмотность +0.1 · без потерь',
-        result: 'В банке подтвердили: звонок был мошенническим. Финграмотность +0.1.',
-      ),
-      EventChoice(
-        'Распознать мошенника самому (Финграмотность ≥ ${Balance.scamThreshold.toStringAsFixed(1)})',
-        (g) {
-          if (g.skills[Skill.literacy]! >= Balance.scamThreshold) {
-            g.skills[Skill.literacy] = math.min(10, g.skills[Skill.literacy]! + 0.2);
-            g.goodDecisions++;
-          } else {
-            g.loseToScam(Balance.scamLossShare);
-            g.addStress(8, reason: 'мошенники');
-            g.badDecisions++;
-          }
-        },
-        hint: 'Успех: Финграмотность +0.2 · провал: −${(Balance.scamLossShare * 100).round()}% наличных и вклада (акции/золото целы), стресс +8',
-        result: 'Итог разговора с «сотрудником банка» (проверка Финграмотности).',
-      ),
+          g.skills[Skill.literacy] = math.min(10, g.skills[Skill.literacy]! + 0.1);
+          g.log.add(GameLogEntry(g.month, 'Фишинг: перевод не прошёл — мошенники ничего не списали (риск ${(p * 100).round()}% не сработал), Финграмотность +0.1.', 'event'));
+        }
+      }, hint: 'Риск $phishChancePct% потерять ${(Balance.scamLossShare * 100).round()}% наличных и вклада (${fmtUsd(phishLoss)}), стресс +6 · если пронесёт — Финграмотность +0.1', result: 'Итог звонка «из банка» (шанс потери зависит от Финграмотности).'),
     ],
   ));
 
-  // Друг просит в долг: отказ без штрафа; возврат — на следующей получке при Связях ≥ порога.
+  // Скидка поставщика / ремонт (v0.9, §4A): есть бизнес или машина; разовая скидка −25%
+  // на следующий ремонт/обслуживание. Дисциплина или Связи ≥ 3 — договориться точно,
+  // иначе случайный шанс по формуле проверки навыка против порога 3.
+  final supBest = math.max(g.skills[Skill.discipline]!, g.skills[Skill.network]!);
+  final supSkill = g.skills[Skill.discipline]! >= g.skills[Skill.network]! ? Skill.discipline : Skill.network;
+  final supThreshold = Balance.cardSupplierDiscountSkillThreshold;
+  final supGuaranteed = supBest >= supThreshold - 1e-9;
+  final supChance = g.skillChance(supSkill, supThreshold);
+  final supChancePct = (supChance * 100).round();
+  final supPct = Balance.cardRepairDiscountPct.round();
+  deck.add(GameEvent(
+    id: 'g_supplier_discount',
+    weight: _w('g_supplier_discount'),
+    title: 'Скидка поставщика / ремонт',
+    text: 'Поставщик предлагает разовую скидку $supPct% на один ремонт или обслуживание '
+        '(счёт за ремонт квартиры, бизнеса, оборудования или авто). Дисциплина/Связи ${supBest.toStringAsFixed(1)} из 10: '
+        'при ≥ ${supThreshold.round()} удастся договориться наверняка, иначе — только шанс $supChancePct%.',
+    tone: EventTone.positive,
+    available: (g) =>
+        (g.businesses.isNotEmpty || g.hasCar) && g.repairDiscountPct <= 0.001,
+    requires: 'Есть бизнес или машина',
+    concept: 'Переговоры с поставщиками и экономия на расходах',
+    choices: [
+      if (supGuaranteed)
+        EventChoice('Договориться о скидке $supPct% (навык ≥ ${supThreshold.round()})', (g) {
+          g.repairDiscountPct = Balance.cardRepairDiscountPct / 100;
+          g.goodDecisions++;
+          g.log.add(GameLogEntry(g.month, 'Договорились о разовой скидке $supPct% на следующий ремонт/обслуживание.', 'event'));
+        }, hint: 'Гарантированно (Дисциплина/Связи ≥ ${supThreshold.round()}) · −$supPct% на один счёт за ремонт · применится автоматически', result: 'Скидка $supPct% на ремонт получена.'),
+      if (!supGuaranteed)
+        EventChoice('Попросить скидку $supPct% (шанс $supChancePct%)', (g) {
+          final p = g.skillChance(
+              g.skills[Skill.discipline]! >= g.skills[Skill.network]! ? Skill.discipline : Skill.network,
+              Balance.cardSupplierDiscountSkillThreshold);
+          if (g.rng.nextDouble() < p) {
+            g.repairDiscountPct = Balance.cardRepairDiscountPct / 100;
+            g.goodDecisions++;
+            g.log.add(GameLogEntry(g.month, 'Попросили скидку $supPct%: поставщик согласился (шанс ${(p * 100).round()}%).', 'event'));
+          } else {
+            g.log.add(GameLogEntry(g.month, 'Попросили скидку $supPct%: поставщик отказал (шанс ${(p * 100).round()}%).', 'event'));
+          }
+        }, hint: 'Шанс $supChancePct% (Дисциплина/Связи против порога ${supThreshold.round()}) · успех: −$supPct% на один счёт за ремонт', result: 'Итог переговоров о скидке (проверка навыка).'),
+      EventChoice('Поблагодарить и отказаться', (g) {}, hint: 'Без изменений', result: 'От дополнительной скидки отказались.'),
+    ],
+  ));
+
+  // Друг просит в долг (v0.9, §4C): сумма ≤ 10% месячного дохода (или меньше);
+  // возврат через 1–3 мес. с шансом 70% + 5 п.п. за уровень Связей выше 4 (макс. 90%);
+  // отказ без штрафа.
   final friendSum = g.monthlyIncome * Balance.friendLoanShare;
-  final canLendFriend = friendSum > 0.01 && g.cash + 1e-6 >= friendSum;
+  final friendHalf = friendSum / 2;
+  final friendChance = g.friendReturnChanceFor(g.skills[Skill.network]!);
+  final friendChancePct = (friendChance * 100).round();
+  final canLendFull = friendSum > 0.01 && g.cash + 1e-6 >= friendSum;
+  final canLendHalf = friendHalf > 0.01 && g.cash + 1e-6 >= friendHalf;
+  void lendFriend(GameState g, double amount) {
+    g.payFromCash(amount, reason: 'долг другу');
+    g.friendLoan = amount;
+    g.friendLoanChance = g.friendReturnChanceFor(g.skills[Skill.network]!);
+    final minM = Balance.cardFriendLoanMinDelayMonths;
+    final maxM = Balance.cardFriendLoanMaxDelayMonths;
+    g.friendLoanDueMonth = g.month + minM + g.rng.nextInt(math.max(1, maxM - minM + 1));
+    g.log.add(GameLogEntry(
+        g.month,
+        'Дал другу в долг ${fmtUsd(amount)}: вернуть должен через ${g.friendLoanDueMonth - g.month} мес. (шанс ${(g.friendLoanChance * 100).round()}%, Связи ${g.skills[Skill.network]!.toStringAsFixed(1)}).',
+        'expense'));
+  }
   deck.add(GameEvent(
     id: 'g_friend',
     weight: _w('g_friend'),
     title: 'Друг просит в долг',
-    text: 'Друг просит ${fmtUsd(friendSum)} до зарплаты и обещает вернуть на ближайшей получке. '
-        'Вернут, только если к тому моменту Связи будут ≥ ${Balance.friendReturnNetwork.toStringAsFixed(1)} (сейчас ${g.skills[Skill.network]!.toStringAsFixed(1)}). '
-        'Отказ не штрафуется.',
+    text: 'Друг просит ${fmtUsd(friendSum)} до зарплаты (${(Balance.friendLoanShare * 100).round()}% месячного дохода) и обещает вернуть через '
+        '${Balance.cardFriendLoanMinDelayMonths}–${Balance.cardFriendLoanMaxDelayMonths} мес. Вероятность возврата — $friendChancePct% '
+        '(70% + 5 п.п. за уровень Связей выше 4, максимум 90%; сейчас Связи ${g.skills[Skill.network]!.toStringAsFixed(1)}). '
+        'Можно дать меньше или вежливо отказать — отказ не штрафуется.',
     tone: EventTone.choice,
+    available: (g) => g.friendLoan <= 0.01 && g.monthlyIncome > 1,
+    requires: 'Есть доход; нет невозвращённого долга другу',
     concept: 'Личные займы: границы помощи и риск невозврата',
     choices: [
-      if (canLendFriend)
-        EventChoice(
-          'Дать в долг (${fmtUsd(friendSum)} наличными)',
-          (g) {
-            g.payFromCash(friendSum, reason: 'долг другу');
-            g.friendLoan = friendSum;
-          },
-          hint: 'Возврат на следующей получке при Связях ≥ ${Balance.friendReturnNetwork.toStringAsFixed(1)} (возврат своих денег — не доход), иначе долг пропадёт; навыки не меняются',
-          result: 'Дал в долг до ближайшей получки.',
-        ),
-      EventChoice(
-        'Вежливо отказать',
-        (g) {},
-        hint: 'Без штрафа для навыков · деньги остаются у вас',
-        result: 'Отказал вежливо — без последствий для Связей.',
-      ),
+      if (canLendFull)
+        EventChoice('Дать ${fmtUsd(friendSum)}', (g) => lendFriend(g, friendSum),
+            hint: 'Возврат через ${Balance.cardFriendLoanMinDelayMonths}–${Balance.cardFriendLoanMaxDelayMonths} мес. с шансом $friendChancePct% (возврат своих денег — не доход), иначе долг пропадёт; навыки не меняются',
+            result: 'Дал другу в долг ${fmtUsd(friendSum)}.'),
+      if (canLendHalf)
+        EventChoice('Дать меньше — ${fmtUsd(friendHalf)}', (g) => lendFriend(g, friendHalf),
+            hint: 'Возврат через ${Balance.cardFriendLoanMinDelayMonths}–${Balance.cardFriendLoanMaxDelayMonths} мес. с шансом $friendChancePct% (возврат своих денег — не доход) · отказ не штрафуется',
+            result: 'Дал другу в долг ${fmtUsd(friendHalf)}.'),
+      EventChoice('Вежливо отказать', (g) {}, hint: 'Без штрафа для навыков · деньги остаются у вас', result: 'Отказал вежливо — без последствий для Связей.'),
     ],
   ));
 
-  // Цены выросли: первый вариант реально снижает постоянные расходы, но повышает стресс.
+  // Рост расходов (v0.9, §4B): базовые расходы +2% на 2 мес.; Дисциплина ≥ 5
+  // позволяет вместо шока урезать необязательные траты на 1% навсегда.
+  final inflShockPct = Balance.cardInflationShockPct;
+  final inflShockMonths = Balance.cardInflationShockMonths;
+  final inflCutPct = Balance.cardInflationCutPct;
+  final inflDiscThreshold = Balance.cardInflationCutDiscipline;
+  final inflDisc = g.skills[Skill.discipline]!;
+  final inflCanCut = inflDisc >= inflDiscThreshold;
+  final inflShockCost = g.baseExpenses * (1 + inflShockPct / 100);
   deck.add(GameEvent(
     id: 'g_inflation',
     weight: _w('g_inflation'),
-    title: 'Цены выросли',
-    text: 'Инфляция ускорилась: продукты и транспорт дорожают. Можно пересмотреть бюджет и ужаться '
-        'или жить как раньше. Эффект постоянный: расходы меняются до конца партии.',
+    title: 'Рост расходов',
+    text: 'Цены выросли: базовые расходы (${fmtUsd(g.baseExpenses)}/мес) поднимутся на ${inflShockPct.round()}% на $inflShockMonths мес. — '
+        'до ${fmtUsd(inflShockCost)}/мес. При Дисциплине ≥ ${inflDiscThreshold.round()} (сейчас ${inflDisc.toStringAsFixed(1)}) можно вместо этого '
+        'урезать необязательные траты: базовые расходы −${inflCutPct.round()}% навсегда.',
     tone: EventTone.negative,
+    available: (g) => g.expenseShockMonths <= 0,
+    requires: 'Расходы не под временным шоком',
     concept: 'Инфляция и личный бюджет',
     choices: [
-      EventChoice('Пересмотреть бюджет (расходы −3% навсегда)', (g) {
-        g.baseExpenses *= 0.97;
-        g.addStress(4, reason: 'жёсткая экономия');
-        g.skills[Skill.discipline] = math.min(10, g.skills[Skill.discipline]! + 0.1);
-      }, hint: 'Постоянные расходы −3% навсегда · стресс +4 · Дисциплина +0.1', result: 'Бюджет пересмотрен: постоянные расходы −3% навсегда (стресс +4).'),
-      EventChoice('Жить как раньше', (g) {
-        g.baseExpenses *= 1.04;
-      }, hint: 'Постоянные расходы +4% навсегда · без стресса', result: 'Расходы выросли на 4% навсегда.'),
+      EventChoice('Принять рост расходов (+${inflShockPct.round()}% на $inflShockMonths мес.)', (g) {
+        g.applyExpenseShock(Balance.cardInflationShockPct, Balance.cardInflationShockMonths);
+        g.addStress(2, reason: 'рост расходов');
+      }, hint: 'Базовые расходы +${inflShockPct.round()}% на $inflShockMonths мес. (${fmtUsd(inflShockCost)}/мес) · стресс +2 · потом вернутся к прежним', result: 'Рост расходов принят: +${inflShockPct.round()}% на $inflShockMonths мес.'),
+      if (inflCanCut)
+        EventChoice('Урезать необязательные траты (−${inflCutPct.round()}% навсегда)', (g) {
+          g.baseExpenses *= 1 - Balance.cardInflationCutPct / 100;
+          g.skills[Skill.discipline] = math.min(10, g.skills[Skill.discipline]! + 0.1);
+          g.addStress(3, reason: 'жёсткая экономия');
+          g.goodDecisions++;
+        }, hint: 'Дисциплина ≥ ${inflDiscThreshold.round()} · базовые расходы −${inflCutPct.round()}% навсегда (${fmtUsd(g.baseExpenses * (1 - inflCutPct / 100))}/мес) · Дисциплина +0.1 · стресс +3', result: 'Бюджет пересмотрен: постоянные расходы −${inflCutPct.round()}% навсегда.'),
     ],
   ));
 
@@ -614,71 +722,117 @@ List<GameEvent> buildEventDeck(GameState g) {
     ],
   ));
 
+  // Потеря смен / сокращение (v0.9, §4B): доход −15% на 2 мес.; Карьера ≥ 5
+  // сокращает срок до 1 мес.; Связи ≥ 6 открывают альтернативную подработку.
+  final cutPct = Balance.payCutPct.round();
+  final cutBaseMonths = Balance.payCutMonths;
+  final cutShortMonths = Balance.cardPayCutKeepMonths;
+  final cutCareerThreshold = Balance.payCutKeepCareer;
+  final cutSideThreshold = Balance.cardPayCutSidejobNetwork;
+  final cutSideShare = Balance.cardPayCutSidejobIncomeShare;
+  final cutCareer = g.skills[Skill.career]!;
+  final cutNetwork = g.skills[Skill.network]!;
+  final cutMonthsNow = cutCareer >= cutCareerThreshold ? cutShortMonths : cutBaseMonths;
+  final cutSidePay = g.monthlyIncome * cutSideShare;
+  final cutCanSide = cutNetwork >= cutSideThreshold;
   deck.add(GameEvent(
     id: 'g_paycut',
     weight: _w('g_paycut'),
-    title: 'Временное снижение дохода',
-    text: 'Компания сокращает бюджет: оклад могут урезать на ${Balance.payCutPct.round()}% на ${Balance.payCutMonths} мес. '
-        'Можно принять — или отстоять оклад: при Карьере ≥ ${Balance.payCutKeepCareer.toStringAsFixed(1)} получится, иначе сокращение всё равно введут (и стресс сильнее).',
+    title: 'Потеря смен / сокращение',
+    text: 'Компания сокращает смены: доход −$cutPct% на $cutBaseMonths мес. Карьера ${cutCareer.toStringAsFixed(1)}: '
+        'при ≥ ${cutCareerThreshold.round()} срок сократится до $cutShortMonths мес. (сейчас будет $cutMonthsNow мес.). '
+        'Связи ${cutNetwork.toStringAsFixed(1)}: при ≥ ${cutSideThreshold.round()} можно найти альтернативную подработку — '
+        'разовый доход ${fmtUsd(cutSidePay)} (${(cutSideShare * 100).round()}% оклада) после налогов.',
     tone: EventTone.negative,
     available: (g) => g.payCutMonths == 0 && g.monthlyIncome > 1,
-    requires: 'Есть оклад; сокращение не активно',
-    concept: 'Временное снижение дохода',
+    requires: 'Есть активный трудовой доход; сокращение не активно',
+    concept: 'Временное снижение дохода и подработка',
     choices: [
-      EventChoice('Принять (−${Balance.payCutPct.round()}% на ${Balance.payCutMonths} мес.)', (g) {
-        g.applyPayCut(Balance.payCutPct / 100, Balance.payCutMonths, reason: 'сокращение');
-        g.addStress(6, reason: 'снижение оклада');
-      }, hint: 'Доход ${fmtUsd(g.monthlyIncome)} → ${fmtUsd(g.monthlyIncome * (1 - Balance.payCutPct / 100))}/мес на ${Balance.payCutMonths} получки · стресс +6', result: 'Сокращение принято: оклад снижен временно.'),
-      EventChoice('Отстоять оклад (Карьера ≥ ${Balance.payCutKeepCareer.toStringAsFixed(1)})', (g) {
-        if (g.skills[Skill.career]! >= Balance.payCutKeepCareer) {
-          g.skills[Skill.career] = math.min(10, g.skills[Skill.career]! + 0.1);
+      EventChoice('Принять сокращение (−$cutPct% на $cutMonthsNow мес.)', (g) {
+        final m = g.skills[Skill.career]! >= Balance.payCutKeepCareer ? Balance.cardPayCutKeepMonths : Balance.payCutMonths;
+        final before = g.monthlyIncome;
+        g.applyPayCut(Balance.payCutPct / 100, m, reason: 'сокращение смен');
+        g.addStress(6, reason: 'сокращение смен');
+        g.log.add(GameLogEntry(g.month, 'Сокращение смен: доход ${fmtUsd(before)} → ${fmtUsd(g.monthlyIncome)}/мес на $m мес.', 'income'));
+      }, hint: 'Доход ${fmtUsd(g.monthlyIncome)} → ${fmtUsd(g.monthlyIncome * (1 - cutPct / 100))}/мес на $cutMonthsNow мес (Карьера ≥ ${cutCareerThreshold.round()} → $cutShortMonths мес) · стресс +6', result: 'Сокращение принято: оклад снижен временно.'),
+      if (cutCanSide)
+        EventChoice('Согласиться и найти подработку (Связи ≥ ${cutSideThreshold.round()})', (g) {
+          final m = g.skills[Skill.career]! >= Balance.payCutKeepCareer ? Balance.cardPayCutKeepMonths : Balance.payCutMonths;
+          final sidePay = g.monthlyIncome * Balance.cardPayCutSidejobIncomeShare;
+          g.creditOneOff(sidePay, kind: 'work', reason: 'альтернативная подработка');
+          g.applyPayCut(Balance.payCutPct / 100, m, reason: 'сокращение смен');
+          g.addStress(4, reason: 'сокращение и подработка');
           g.goodDecisions++;
-        } else {
-          g.applyPayCut(Balance.payCutPct / 100, Balance.payCutMonths, reason: 'сокращение');
-          g.skills[Skill.career] = math.max(0, g.skills[Skill.career]! - 0.1);
-          g.addStress(10, reason: 'неудачный спор о сокращении');
-          g.badDecisions++;
-        }
-      }, hint: 'Успех: без сокращения, Карьера +0.1 · провал: сокращение, Карьера −0.1, стресс +10', result: 'Спор о сокращении (проверка Карьеры).'),
+          g.log.add(GameLogEntry(g.month, 'Альтернативная подработка по связям: разовый доход ${fmtUsd(sidePay)} после налогов; сокращение на $m мес.', 'income'));
+        }, hint: 'Сокращение на $cutMonthsNow мес + разовый доход ${fmtUsd(cutSidePay)} после налогов (${(cutSideShare * 100).round()}% оклада) · стресс +4', result: 'Сокращение принято, подработка найдена.'),
     ],
   ));
 
   // --- Вклад, акции ---
-  final dividend = g.stocks * Balance.stockDividendPct / 100;
+  // Дивиденды (v0.9, §4A): выплата 0.5% портфеля; при Финграмотности ≥ 5
+  // можно реинвестировать выплату обратно в акции.
+  final dividend = g.stocks * Balance.cardDividendEventShare;
+  final divCanReinvest = g.skills[Skill.literacy]! >= Balance.cardDividendReinvestLiteracy;
   deck.add(GameEvent(
     id: 'g_dividends',
     weight: _w('g_dividends'),
-    title: 'Разовые дивиденды',
-    text: 'Компании из вашего портфеля (${fmtUsd(g.stocks)}) выплатили разовые дивиденды: ${fmtUsd(dividend)} '
-        '(${Balance.stockDividendPct.round()}% портфеля). Портфель не меняется.',
+    title: 'Дивиденды',
+    text: 'Компании из вашего портфеля (${fmtUsd(g.stocks)}) выплатили дивиденды: ${fmtUsd(dividend)} '
+        '(${(Balance.cardDividendEventShare * 100).toStringAsFixed(1)}% портфеля). Портфель не меняется. '
+        'При Финграмотности ≥ ${Balance.cardDividendReinvestLiteracy.round()} (сейчас ${g.skills[Skill.literacy]!.toStringAsFixed(1)}) выплату можно реинвестировать в акции.',
     tone: EventTone.positive,
     available: (g) => g.stocks > 1,
     requires: 'Есть акции',
-    concept: 'Дивиденды',
+    concept: 'Дивиденды и реинвестирование',
     choices: [
       EventChoice('Получить дивиденды (${fmtUsd(dividend)})', (g) {
-        g.creditOneOff(dividend, kind: 'dividends', reason: 'разовые дивиденды');
+        g.creditOneOff(dividend, kind: 'dividends', reason: 'дивиденды');
         g.goodDecisions++;
       }, hint: 'Разовый доход ${fmtUsd(dividend)} после налогов · портфель не меняется', result: 'Дивиденды зачислены (разовый доход после налогов).'),
+      if (divCanReinvest)
+        EventChoice('Реинвестировать в акции (ФГ ≥ ${Balance.cardDividendReinvestLiteracy.round()})', (g) {
+          g.stocks += dividend;
+          g.goodDecisions++;
+          g.log.add(GameLogEntry(g.month, 'Дивиденды ${fmtUsd(dividend)} реинвестированы в акции (портфель ${fmtUsd(g.stocks)}).', 'income'));
+        }, hint: 'Без налога на разовый доход: +${fmtUsd(dividend)} к портфелю акций (${fmtUsd(g.stocks + dividend)}) · деньги остаются работать', result: 'Дивиденды реинвестированы в акции.'),
     ],
   ));
 
+  // Вклад с промоставкой (v0.9, §4A): +1.5 п.п. на 3 мес.; Финграмотность ≥ 4
+  // распознаёт комиссию за подключение (0.2%) и отменяет её; кулдаун 6 мес.
+  final promoFeeShare = Balance.cardDepositPromoFeeShare;
+  final promoFee = g.deposit * promoFeeShare;
+  final promoThreshold = Balance.cardDepositPromoFeeWaiveLiteracy;
+  final promoWaived = g.skills[Skill.literacy]! >= promoThreshold;
   deck.add(GameEvent(
     id: 'g_deposit_promo',
     weight: _w('g_deposit_promo'),
-    title: 'Повышенная ставка по вкладу',
+    title: 'Вклад с промоставкой',
     text: 'Банк предлагает промо-ставку: +${Balance.depositPromoBonusPct} п.п. к вкладу на ${Balance.depositPromoMonths} мес. '
-        'Сейчас ставка ${g.depositRateNow.toStringAsFixed(1)}%, будет ${(g.depositRateNow + Balance.depositPromoBonusPct).toStringAsFixed(1)}% — на срок, потом вернётся к обычной.',
-    tone: EventTone.choice,
-    available: (g) => g.deposit > 1 && g.depositPromoMonths <= 0,
-    requires: 'Есть вклад; промо-ставка не активна',
-    concept: 'Срочная промо-ставка по вкладу',
+        'Сейчас ставка ${g.depositRateNow.toStringAsFixed(1)}%, будет ${(g.depositRateNow + Balance.depositPromoBonusPct).toStringAsFixed(1)}%, потом вернётся к обычной. '
+        'В договоре комиссия за подключение ${(promoFeeShare * 100).toStringAsFixed(1)}% (${fmtUsd(promoFee)}): '
+        'при Финграмотности ≥ ${promoThreshold.round()} (сейчас ${g.skills[Skill.literacy]!.toStringAsFixed(1)}) вы заметите её и отмените, иначе она спишется со вклада. '
+        'Повторно — не раньше чем через ${Balance.cardDepositPromoCooldownMonths} мес.',
+    tone: EventTone.positive,
+    available: (g) => g.deposit > 1 && g.depositPromoMonths <= 0 && g.depositPromoCooldown <= 0,
+    requires: 'Есть вклад; промо не активно и не подключалось последние ${Balance.cardDepositPromoCooldownMonths} мес',
+    concept: 'Промо-ставка по вкладу и мелкий шрифт',
     choices: [
-      EventChoice('Подключить промо (+${Balance.depositPromoBonusPct} п.п. на ${Balance.depositPromoMonths} мес.)', (g) {
+      EventChoice(promoWaived ? 'Подключить промо (комиссия отменена)' : 'Подключить промо (комиссия ${fmtUsd(promoFee)})', (g) {
+        final waived = g.skills[Skill.literacy]! >= Balance.cardDepositPromoFeeWaiveLiteracy;
+        final feeNow = g.deposit * Balance.cardDepositPromoFeeShare;
         g.depositPromoBonus = Balance.depositPromoBonusPct;
         g.depositPromoMonths = Balance.depositPromoMonths;
-        g.goodDecisions++;
-      }, hint: 'Действует ${Balance.depositPromoMonths} ближайшие получки, затем ставка вернётся', result: 'Промо-ставка подключена.'),
+        g.depositPromoCooldown = Balance.cardDepositPromoCooldownMonths;
+        if (waived) {
+          g.skills[Skill.literacy] = math.min(10, g.skills[Skill.literacy]! + 0.1);
+          g.goodDecisions++;
+          g.log.add(GameLogEntry(g.month, 'Промо-ставка +${Balance.depositPromoBonusPct} п.п. на ${Balance.depositPromoMonths} мес. подключена; комиссия ${fmtUsd(feeNow)} отменена (Финграмотность ≥ ${Balance.cardDepositPromoFeeWaiveLiteracy.round()}).', 'action'));
+        } else {
+          g.deposit -= feeNow;
+          g.log.add(GameLogEntry(g.month, 'Промо-ставка +${Balance.depositPromoBonusPct} п.п. на ${Balance.depositPromoMonths} мес. подключена; комиссия ${fmtUsd(feeNow)} списана со вклада.', 'expense'));
+        }
+      }, hint: promoWaived ? '+${Balance.depositPromoBonusPct} п.п. на ${Balance.depositPromoMonths} мес · комиссия ${(promoFeeShare * 100).toStringAsFixed(1)}% (${fmtUsd(promoFee)}) отменена: Финграмотность ≥ ${promoThreshold.round()} · Финграмотность +0.1 · повторно через ${Balance.cardDepositPromoCooldownMonths} мес' : '+${Balance.depositPromoBonusPct} п.п. на ${Balance.depositPromoMonths} мес · комиссия ${(promoFeeShare * 100).toStringAsFixed(1)}% (${fmtUsd(promoFee)}) спишется со вклада · Финграмотность ≥ ${promoThreshold.round()} отменяет её · повторно через ${Balance.cardDepositPromoCooldownMonths} мес', result: 'Промо-ставка подключена.'),
       EventChoice('Отказаться', (g) {}, result: 'Без промо-ставки.'),
     ],
   ));
@@ -718,24 +872,147 @@ List<GameEvent> buildEventDeck(GameState g) {
     ],
   ));
 
-  final dropPct = (Balance.stockDropMinPct + g.rng.nextDouble() * (Balance.stockDropMaxPct - Balance.stockDropMinPct)) / 100;
+  // Предложение вклада / сомнительная ставка (v0.9, §4C): Финграмотность ≥ 4
+  // открывает проверку лицензии; рискнуть можно всегда — шанс мошенничества
+  // зависит от Финграмотности (35/15/5%), потеря — scamLossShare наличных и вклада.
+  final suspBonusPp = Balance.cardSuspiciousBonusShare * 100;
+  final suspRate = g.depositRateNow + suspBonusPp;
+  final suspChance = g.phishingLossChance;
+  final suspChancePct = (suspChance * 100).round();
+  final suspCheck = g.skills[Skill.literacy]! >= Balance.cardSuspiciousCheckThreshold;
+  final suspLoss = (g.cash + g.deposit) * Balance.scamLossShare;
+  deck.add(GameEvent(
+    id: 'g_deposit_offer',
+    weight: _w('g_deposit_offer'),
+    title: 'Предложение вклада / сомнительная ставка',
+    text: 'Незнакомый «банк» предлагает переоформить вклад (${fmtUsd(g.deposit)}) под $suspRate% — на ${suspBonusPp.toStringAsFixed(1)} п.п. выше рынка '
+        '(обычная ставка ${g.depositRateNow.toStringAsFixed(1)}%). Слишком щедро: шанс, что это мошенники, — $suspChancePct% '
+        '(Финграмотность < 4 → ${(Balance.cardPhishingLossChanceLow * 100).round()}%, ≥ 4 → ${(Balance.cardPhishingLossChanceMid * 100).round()}%, ≥ 7 → ${(Balance.cardPhishingLossChanceHigh * 100).round()}%); '
+        'при обмане спишется ${(Balance.scamLossShare * 100).round()}% наличных и вклада (${fmtUsd(suspLoss)}). '
+        '${suspCheck ? 'Финграмотность ≥ ${Balance.cardSuspiciousCheckThreshold.round()} позволяет проверить лицензию и условия.' : 'Проверить лицензию можно при Финграмотности ≥ ${Balance.cardSuspiciousCheckThreshold.round()}.'}',
+    tone: EventTone.choice,
+    available: (g) => g.deposit > 1,
+    requires: 'Есть вклад',
+    concept: 'Сомнительные вклады и проверка лицензии',
+    choices: [
+      if (suspCheck)
+        EventChoice('Проверить лицензию и условия (ФГ ≥ ${Balance.cardSuspiciousCheckThreshold.round()})', (g) {
+          g.skills[Skill.literacy] = math.min(10, g.skills[Skill.literacy]! + 0.1);
+          g.goodDecisions++;
+          g.log.add(GameLogEntry(g.month, 'Проверили «банк» из предложения о вкладе: лицензии нет — мошенники; вклад не тронут, Финграмотность +0.1.', 'event'));
+        }, hint: 'Безопасно: лицензии у «банка» нет — отказ, вклад не тронут · Финграмотность +0.1', result: 'Проверка лицензии: «банк» без лицензии, предложение отклонено.'),
+      EventChoice('Рискнуть: переоформить вклад (риск $suspChancePct%)', (g) {
+        final p = g.phishingLossChance;
+        if (g.rng.nextDouble() < p) {
+          final lost = g.loseToScam(Balance.scamLossShare, reason: 'сомнительный вклад');
+          g.addStress(6, reason: 'сомнительный вклад');
+          g.badDecisions++;
+          g.log.add(GameLogEntry(g.month, 'Сомнительный вклад: мошенники списали ${fmtUsd(lost)} (риск ${(p * 100).round()}% сработал).', 'expense'));
+        } else {
+          g.depositPromoBonus = Balance.cardSuspiciousBonusShare * 100;
+          g.depositPromoMonths = Balance.depositPromoMonths;
+          g.depositPromoCooldown = Balance.cardDepositPromoCooldownMonths;
+          g.goodDecisions++;
+          g.log.add(GameLogEntry(g.month, 'Сомнительный вклад: обошлось — «банк» оказался настоящим, промо +${suspBonusPp.toStringAsFixed(1)} п.п. на ${Balance.depositPromoMonths} мес. (риск ${(p * 100).round()}% не сработал).', 'event'));
+        }
+      }, hint: 'Риск $suspChancePct%: потеря ${(Balance.scamLossShare * 100).round()}% наличных и вклада (${fmtUsd(suspLoss)}), стресс +6 · если пронесёт — ставка +${suspBonusPp.toStringAsFixed(1)} п.п. на ${Balance.depositPromoMonths} мес.', result: 'Итог предложения сомнительного вклада.'),
+      EventChoice('Отказаться', (g) {}, hint: 'Безопасно · без изменений', result: 'От сомнительного предложения отказались.'),
+    ],
+  ));
+
+  // Продать актив или переждать (v0.9, §4C): показываем цену сделки со спредом и
+  // цену ожидания; Финграмотность ≥ 5 открывает сценарные последствия (±15%).
+  if (g.stocks > 1 || g.gold > 1 || g.deposit > 1) {
+    final sellShare = Balance.cardAssetChoiceSellShare;
+    final scenarioPct = Balance.cardAssetChoiceScenarioPct;
+    final showScenario = g.skills[Skill.literacy]! >= Balance.cardAssetChoiceLiteracy;
+    String assetRu;
+    double assetSum, spreadPct, proceeds;
+    void Function(GameState, double) sellPart;
+    if (g.stocks >= g.gold && g.stocks >= g.deposit) {
+      assetRu = 'акции';
+      assetSum = g.stocks;
+      spreadPct = Balance.saleSpreadStocksPct;
+      proceeds = assetSum * sellShare * (1 - spreadPct / 100);
+      sellPart = (g2, part) {
+        g2.stocks = math.max(0.0, g2.stocks - part);
+        g2.cash += part * (1 - Balance.saleSpreadStocksPct / 100);
+      };
+    } else if (g.gold >= g.deposit) {
+      assetRu = 'золото/валюту';
+      assetSum = g.gold;
+      spreadPct = Balance.saleSpreadGoldPct;
+      proceeds = assetSum * sellShare * (1 - spreadPct / 100);
+      sellPart = (g2, part) {
+        g2.gold = math.max(0.0, g2.gold - part);
+        g2.cash += part * (1 - Balance.saleSpreadGoldPct / 100);
+      };
+    } else {
+      assetRu = 'вклад';
+      assetSum = g.deposit;
+      spreadPct = Balance.depositWithdrawPenaltyPct;
+      proceeds = assetSum * sellShare * (1 - spreadPct / 100);
+      sellPart = (g2, part) {
+        g2.deposit = math.max(0.0, g2.deposit - part);
+        g2.cash += part * (1 - Balance.depositWithdrawPenaltyPct / 100);
+      };
+    }
+    final waitText = showScenario
+        ? 'Сценарии через месяц (не прогноз): стоимость может вырасти на ${scenarioPct.round()}% (${fmtUsd(assetSum * (1 + scenarioPct / 100))}) '
+            'или упасть на ${scenarioPct.round()}% (${fmtUsd(assetSum * (1 - scenarioPct / 100))}).'
+        : 'Финграмотность ≥ ${Balance.cardAssetChoiceLiteracy.round()} покажет сценарные последствия ожидания.';
+    deck.add(GameEvent(
+      id: 'g_asset_choice',
+      weight: _w('g_asset_choice'),
+      title: 'Продать актив или переждать',
+      text: 'Рынок неспокоен. У вас ${fmtUsd(assetSum)} в активе ($assetRu). Продажа ${(sellShare * 100).round()}% сейчас даст ${fmtUsd(proceeds)} на счёт '
+          '(спред/комиссия ${spreadPct.round()}%). Цена ожидания: без продажи актив остаётся в портфеле. $waitText',
+      tone: EventTone.choice,
+      available: (g) => g.stocks > 1 || g.gold > 1 || g.deposit > 1,
+      requires: 'Есть акции, золото или вклад',
+      concept: 'Продажа актива, спред и цена ожидания',
+      choices: [
+        EventChoice('Продать ${(sellShare * 100).round()}% ($assetRu) за ${fmtUsd(proceeds)}', (g) {
+          final part = assetSum * sellShare;
+          sellPart(g, part);
+          g.addStress(1, reason: 'продажа актива');
+          g.log.add(GameLogEntry(g.month, 'Продали ${(sellShare * 100).round()}% ($assetRu) на ${fmtUsd(part)} → ${fmtUsd(proceeds)} на счёт (спред/комиссия ${spreadPct.round()}%).', 'action'));
+        }, hint: 'На счёт ${fmtUsd(proceeds)} (спред/комиссия ${spreadPct.round()}%) · стресс +1', result: 'Часть актива продана.'),
+        EventChoice('Переждать', (g) {}, hint: 'Без сделки · спред не платится · стоимость актива может измениться по рынку${showScenario ? ' (сценарий ±${scenarioPct.round()}%)' : ''}', result: 'Решили переждать.'),
+      ],
+    ));
+  }
+
+  // Просадка рынка (v0.9, §4B): стоимость акций −6–16%, наличные не списываются;
+  // Финграмотность ≥ 5 открывает «не продавать панически» — переждать без стресса
+  // и получить +0.1 к Финграмотности.
+  final dropPct = ((Balance.stockDropMinPct + g.rng.nextDouble() * (Balance.stockDropMaxPct - Balance.stockDropMinPct)) / 100).clamp(0.0, 1.0).toDouble();
   final stocksAfterDrop = g.stocks * (1 - dropPct);
   final sell30Proceeds = g.stocks * 0.30 * (1 - dropPct) * (1 - Balance.saleSpreadStocksPct / 100);
+  final dropCalm = g.skills[Skill.literacy]! >= Balance.cardStockDropCalmLiteracy;
   deck.add(GameEvent(
     id: 'g_stock_drop',
     weight: _w('g_stock_drop'),
-    title: 'Просадка рынка акций',
+    title: 'Просадка рынка',
     text: 'Индекс упал на ${(dropPct * 100).toStringAsFixed(1)}%: портфель ${fmtUsd(g.stocks)} → ${fmtUsd(stocksAfterDrop)}. '
-        'Наличные не списываются — меняется только стоимость бумаг.',
+        'Наличные не списываются — меняется только стоимость бумаг. '
+        '${dropCalm ? 'Финграмотность ≥ ${Balance.cardStockDropCalmLiteracy.round()}: вы понимаете, что это бумажный убыток, и можете не продавать панически.' : 'При Финграмотности ≥ ${Balance.cardStockDropCalmLiteracy.round()} (сейчас ${g.skills[Skill.literacy]!.toStringAsFixed(1)}) можно переждать просадку без паники и стресса.'}',
     tone: EventTone.negative,
     available: (g) => g.stocks > 1,
     requires: 'Есть акции',
     concept: 'Рыночный риск и бумажные убытки',
     choices: [
-      EventChoice('Переждать просадку', (g) {
+      EventChoice(dropCalm ? 'Не продавать панически (ФГ ≥ ${Balance.cardStockDropCalmLiteracy.round()})' : 'Переждать просадку', (g) {
         g.stocks = math.max(0, g.stocks * (1 - dropPct));
-        g.addStress(4, reason: 'просадка рынка');
-      }, hint: 'Портфель ${fmtUsd(stocksAfterDrop)} · наличные не трогаем · стресс +4', result: 'Переждали просадку: портфель ${fmtUsd(stocksAfterDrop)}.'),
+        if (g.skills[Skill.literacy]! >= Balance.cardStockDropCalmLiteracy) {
+          g.skills[Skill.literacy] = math.min(10, g.skills[Skill.literacy]! + 0.1);
+          g.goodDecisions++;
+          g.log.add(GameLogEntry(g.month, 'Просадка ${(dropPct * 100).toStringAsFixed(1)}%: спокойно переждали без паники (Финграмотность ≥ ${Balance.cardStockDropCalmLiteracy.round()}), Финграмотность +0.1.', 'event'));
+        } else {
+          g.addStress(4, reason: 'просадка рынка');
+          g.log.add(GameLogEntry(g.month, 'Просадка ${(dropPct * 100).toStringAsFixed(1)}%: переждали, но понервничали (стресс +4).', 'event'));
+        }
+      }, hint: dropCalm ? 'Портфель ${fmtUsd(stocksAfterDrop)} · наличные не трогаем · без стресса, Финграмотность +0.1' : 'Портфель ${fmtUsd(stocksAfterDrop)} · наличные не трогаем · стресс +4 · ФГ ≥ ${Balance.cardStockDropCalmLiteracy.round()} → без стресса и +0.1', result: 'Просадка переждана.'),
       EventChoice('Продать 30% портфеля', (g) {
         final proceeds = g.stocks * 0.30 * (1 - dropPct) * (1 - Balance.saleSpreadStocksPct / 100);
         final rest = g.stocks * 0.70 * (1 - dropPct);
@@ -746,19 +1023,95 @@ List<GameEvent> buildEventDeck(GameState g) {
     ],
   ));
 
+  // Поломка авто / оборудования (v0.9, §4B): ремонт 0.2× базовых расходов либо
+  // простой: машина без подработок или бизнес −50% на 1 мес. Инициатива или
+  // Дисциплина ≥ 5 позволяют починить своими силами без простоя.
+  final breakdownGross = g.baseExpenses * Balance.cardBreakdownBillBaseShare;
+  final breakdownBill = g.repairBill(breakdownGross);
+  final breakdownCar = g.hasCar;
+  final breakdownSkill = math.max(g.skills[Skill.initiative]!, g.skills[Skill.discipline]!);
+  final breakdownQuick = breakdownSkill >= Balance.cardBreakdownSkillThreshold;
+  final breakdownMonths = breakdownQuick ? 0 : Balance.cardBreakdownDowntimeMonths;
+  final breakdownDropPct = Balance.cardBreakdownBusinessDropPct.round();
+  final breakdownDisc = g.repairDiscountPct > 0.001
+      ? ' Скидка поставщика −${(g.repairDiscountPct * 100).round()}%: к оплате ${fmtUsd(breakdownBill)} вместо ${fmtUsd(breakdownGross)}.'
+      : '';
+  deck.add(GameEvent(
+    id: 'g_breakdown',
+    weight: _w('g_breakdown'),
+    title: breakdownCar ? 'Поломка автомобиля' : 'Поломка оборудования',
+    text: breakdownCar
+        ? 'Машина сломалась: ремонт обойдётся в ${fmtUsd(breakdownBill)} (${(Balance.cardBreakdownBillBaseShare * 100).round()}% базовых расходов) — наличными, с продажей активов или в рассрочку.$breakdownDisc '
+            'Либо отложить ремонт: без машины не выйти в такси и курьером${breakdownMonths > 0 ? ' на $breakdownMonths мес.' : ''}. '
+            'Инициатива/Дисциплина ${breakdownSkill.toStringAsFixed(1)}: при ≥ ${Balance.cardBreakdownSkillThreshold.round()} получится починить своими силами без простоя.'
+        : 'Оборудование бизнеса сломалось: ремонт обойдётся в ${fmtUsd(breakdownBill)} (${(Balance.cardBreakdownBillBaseShare * 100).round()}% базовых расходов) — наличными, с продажей активов или в рассрочку.$breakdownDisc '
+            'Либо отложить ремонт: прибыль бизнеса −$breakdownDropPct%${breakdownMonths > 0 ? ' на $breakdownMonths мес.' : ''}. '
+            'Инициатива/Дисциплина ${breakdownSkill.toStringAsFixed(1)}: при ≥ ${Balance.cardBreakdownSkillThreshold.round()} получится починить своими силами без простоя.',
+    tone: EventTone.negative,
+    available: (g) => g.hasCar || g.businesses.isNotEmpty,
+    requires: 'Есть машина или бизнес',
+    concept: 'Внеплановый ремонт и простой актива',
+    choices: [
+      ..._billChoices(
+        g,
+        payLabel: 'Отремонтировать',
+        amount: breakdownBill,
+        reason: breakdownCar ? 'ремонт автомобиля' : 'ремонт оборудования',
+        beforePay: (g2) => g2.consumeRepairDiscount(),
+        onPaid: (g2) => g2.addStress(4, reason: 'поломка'),
+      ),
+      EventChoice(
+          breakdownQuick
+              ? 'Починить своими силами (навык ≥ ${Balance.cardBreakdownSkillThreshold.round()})'
+              : 'Отложить ремонт${breakdownMonths > 0 ? ' (простой $breakdownMonths мес.)' : ''}',
+          (g) {
+        final quick = math.max(g.skills[Skill.initiative]!, g.skills[Skill.discipline]!) >= Balance.cardBreakdownSkillThreshold;
+        if (quick) {
+          g.goodDecisions++;
+          g.log.add(GameLogEntry(g.month, 'Поломку устранили своими силами (Инициатива/Дисциплина ≥ ${Balance.cardBreakdownSkillThreshold.round()}): без трат и простоя.', 'event'));
+        } else if (g.hasCar) {
+          g.carBrokenMonths = Balance.cardBreakdownDowntimeMonths;
+          g.addStress(3, reason: 'машина в ремонте');
+          g.log.add(GameLogEntry(g.month, 'Ремонт машины отложен: ${g.carBrokenMonths} мес. без такси и курьера.', 'expense'));
+        } else {
+          g.boostBusinesses(BusinessKind.values.toSet(), -Balance.cardBreakdownBusinessDropPct / 100, Balance.cardBreakdownDowntimeMonths);
+          g.addStress(3, reason: 'оборудование простаивает');
+          g.log.add(GameLogEntry(g.month, 'Ремонт оборудования отложен: прибыль бизнеса −$breakdownDropPct% на ${Balance.cardBreakdownDowntimeMonths} мес.', 'expense'));
+        }
+      },
+          hint: breakdownQuick
+              ? 'Навык ≥ ${Balance.cardBreakdownSkillThreshold.round()}: ремонт своими силами · без трат и простоя'
+              : (breakdownCar
+                  ? 'Без трат сейчас · машина в ремонте $breakdownMonths мес.: такси и курьер недоступны · стресс +3'
+                  : 'Без трат сейчас · прибыль бизнеса −$breakdownDropPct% на $breakdownMonths мес · стресс +3'),
+          result: breakdownQuick ? 'Починили своими силами — без простоя.' : 'Ремонт отложен — актив простаивает.'),
+    ],
+  ));
+
   // --- Обучение, аренда (арендодатель), бизнес ---
+  // Грант на обучение (v0.9, §4A): следующее обучение −50% (один раз);
+  // Финграмотность или Карьера ≥ 3 увеличивают грант до 50%, иначе 25%.
+  final grantBest = math.max(g.skills[Skill.literacy]!, g.skills[Skill.career]!);
+  final grantHigh = grantBest >= Balance.cardGrantSkillThreshold;
+  final grantPct = (grantHigh ? Balance.cardGrantDiscountHighPct : Balance.cardGrantDiscountLowPct).round();
   deck.add(GameEvent(
     id: 'g_grant',
     weight: _w('g_grant'),
-    title: 'Бесплатное обучение',
-    text: 'Образовательный фонд даёт грант на курс финансовой грамотности: бесплатно, Финграмотность +0.4.',
+    title: 'Грант на обучение',
+    text: 'Образовательный фонд даёт грант: следующее обучение подешевеет на $grantPct% (один раз, скидка применится автоматически). '
+        'Финграмотность или Карьера ≥ ${Balance.cardGrantSkillThreshold.round()} увеличивает грант до ${Balance.cardGrantDiscountHighPct.round()}% '
+        '(сейчас лучший навык ${grantBest.toStringAsFixed(1)} из 10).',
     tone: EventTone.positive,
-    concept: 'Бесплатное обучение и гранты',
+    available: (g) => g.studyDiscountPct <= 0.001,
+    requires: 'Нет активного гранта на обучение',
+    concept: 'Гранты и инвестиции в обучение',
     choices: [
-      EventChoice('Пройти курс', (g) {
-        g.skills[Skill.literacy] = math.min(10, g.skills[Skill.literacy]! + 0.4);
-        g.goodDecisions++;
-      }, hint: 'Финграмотность +0.4 · бесплатно', result: 'Курс пройден: Финграмотность +0.4.'),
+      EventChoice('Принять грант (−$grantPct% на обучение)', (g) {
+        final best = math.max(g.skills[Skill.literacy]!, g.skills[Skill.career]!);
+        final pct = best >= Balance.cardGrantSkillThreshold ? Balance.cardGrantDiscountHighPct : Balance.cardGrantDiscountLowPct;
+        g.studyDiscountPct = pct / 100;
+        g.log.add(GameLogEntry(g.month, 'Грант на обучение: следующее обучение −${pct.round()}% (один раз).', 'event'));
+      }, hint: 'Скидка $grantPct% на следующее обучение (применится один раз при обучении) · Финграмотность или Карьера ≥ ${Balance.cardGrantSkillThreshold.round()} → ${Balance.cardGrantDiscountHighPct.round()}%', result: 'Грант на обучение принят.'),
       EventChoice('Отказаться', (g) {}, result: 'Отказался от гранта.'),
     ],
   ));
@@ -780,12 +1133,16 @@ List<GameEvent> buildEventDeck(GameState g) {
     ],
   ));
 
-  final rentRepairCost = g.rentalMonthlyIncome * 1.5;
+  final rentRepairGross = g.rentalMonthlyIncome * 1.5;
+  final rentRepairCost = g.repairBill(rentRepairGross);
+  final rentRepairDisc = g.repairDiscountPct > 0.001
+      ? ' Скидка поставщика −${(g.repairDiscountPct * 100).round()}%: к оплате ${fmtUsd(rentRepairCost)} вместо ${fmtUsd(rentRepairGross)}.'
+      : '';
   deck.add(GameEvent(
     id: 'g_rent_repair',
     weight: _w('g_rent_repair'),
     title: 'Поломка в арендной квартире',
-    text: 'Сломался бойлер в квартире, которую вы сдаёте: ремонт обойдётся в ${fmtUsd(rentRepairCost)} (1.5 месячной ренты). '
+    text: 'Сломался бойлер в квартире, которую вы сдаёте: ремонт обойдётся в ${fmtUsd(rentRepairCost)} (1.5 месячной ренты).$rentRepairDisc '
         'Оплата — наличными, с продажей активов или в рассрочку (+15%).',
     tone: EventTone.negative,
     available: (g) => g.rentalValue > 1,
@@ -796,6 +1153,7 @@ List<GameEvent> buildEventDeck(GameState g) {
       payLabel: 'Оплатить ремонт',
       amount: rentRepairCost,
       reason: 'ремонт арендной квартиры',
+      beforePay: (g2) => g2.consumeRepairDiscount(),
       onPaid: (g2) => g2.addStress(4, reason: 'ремонт квартиры'),
     ),
   ));
@@ -847,12 +1205,16 @@ List<GameEvent> buildEventDeck(GameState g) {
     ],
   ));
 
-  final repairBizCost = g.businessValue * 0.02;
+  final repairBizGross = g.businessValue * 0.02;
+  final repairBizCost = g.repairBill(repairBizGross);
+  final repairBizDisc = g.repairDiscountPct > 0.001
+      ? ' Скидка поставщика −${(g.repairDiscountPct * 100).round()}%: к оплате ${fmtUsd(repairBizCost)} вместо ${fmtUsd(repairBizGross)}.'
+      : '';
   deck.add(GameEvent(
     id: 'g_business_breakdown',
     weight: _w('g_business_breakdown'),
     title: 'Сбой в работе бизнеса',
-    text: 'В бизнесе случился сбой: простой и срочное устранение — ${fmtUsd(repairBizCost)} (2% стоимости бизнесов). '
+    text: 'В бизнесе случился сбой: простой и срочное устранение — ${fmtUsd(repairBizCost)} (2% стоимости бизнесов).$repairBizDisc '
         'Оплата — наличными, с продажей активов или в рассрочку (+15%).',
     tone: EventTone.negative,
     concept: 'Операционные риски бизнеса',
@@ -863,9 +1225,58 @@ List<GameEvent> buildEventDeck(GameState g) {
       payLabel: 'Оплатить устранение сбоя',
       amount: repairBizCost,
       reason: 'сбой в работе бизнеса',
+      beforePay: (g2) => g2.consumeRepairDiscount(),
       onPaid: (g2) => g2.addStress(4, reason: 'сбой в работе бизнеса'),
     ),
   ));
+
+  // Вложить в бизнес или оставить резерв (v0.9, §4C): вложение 0.5× месячных
+  // расходов; шанс успеха 60% при Инициативе ≥ 5, иначе 40%; при успехе
+  // возврат ×2 к вложению разовым доходом. Безопасный отказ всегда доступен.
+  final bizInvest = g.monthlyExpenses * Balance.cardBizInvestExpenseShare;
+  final bizInvestInit = g.skills[Skill.initiative]!;
+  final bizInvestChance = bizInvestInit >= Balance.cardBizInvestSkillThreshold
+      ? Balance.cardBizInvestSuccessSkill
+      : Balance.cardBizInvestSuccessBase;
+  final bizInvestChancePct = (bizInvestChance * 100).round();
+  final bizInvestBack = bizInvest * Balance.cardBizInvestPaybackMult;
+  final canBizInvest = g.businesses.isNotEmpty && bizInvest > 0.01 && g.cash + 1e-6 >= bizInvest;
+  if (g.businesses.isNotEmpty) {
+    deck.add(GameEvent(
+      id: 'g_biz_invest',
+      weight: _w('g_biz_invest'),
+      title: 'Вложить в бизнес или оставить резерв',
+      text: 'Есть возможность вложить ${fmtUsd(bizInvest)} (${(Balance.cardBizInvestExpenseShare * 100).round()}% месячных расходов) в развитие бизнеса. '
+          'При успехе вложение вернётся с прибылью — разовый доход ${fmtUsd(bizInvestBack)} (×${Balance.cardBizInvestPaybackMult.toStringAsFixed(0)} к вложению) после налогов. '
+          'Шанс успеха $bizInvestChancePct%: при Инициативе ≥ ${Balance.cardBizInvestSkillThreshold.round()} — ${(Balance.cardBizInvestSuccessSkill * 100).round()}%, иначе ${(Balance.cardBizInvestSuccessBase * 100).round()}% '
+          '(сейчас ${bizInvestInit.toStringAsFixed(1)}). Можно оставить деньги в резерве — без риска.',
+      tone: EventTone.choice,
+      available: (g) => g.businesses.isNotEmpty && g.monthlyExpenses > 0.01,
+      requires: 'Есть бизнес',
+      concept: 'Реинвестирование прибыли и оценка риска',
+      choices: [
+        if (canBizInvest)
+          EventChoice('Вложить ${fmtUsd(bizInvest)} (шанс $bizInvestChancePct%)', (g) {
+            final inv = g.monthlyExpenses * Balance.cardBizInvestExpenseShare;
+            final p = g.skills[Skill.initiative]! >= Balance.cardBizInvestSkillThreshold
+                ? Balance.cardBizInvestSuccessSkill
+                : Balance.cardBizInvestSuccessBase;
+            g.payFromCash(inv, reason: 'вложение в бизнес');
+            if (g.rng.nextDouble() < p) {
+              final back = inv * Balance.cardBizInvestPaybackMult;
+              g.creditOneOff(back, kind: 'business', reason: 'возврат вложения в бизнес с прибылью');
+              g.goodDecisions++;
+              g.log.add(GameLogEntry(g.month, 'Вложение ${fmtUsd(inv)} в бизнес окупилось: разовый доход ${fmtUsd(back)} после налогов (шанс ${(p * 100).round()}%).', 'income'));
+            } else {
+              g.addStress(6, reason: 'неудачное вложение в бизнес');
+              g.badDecisions++;
+              g.log.add(GameLogEntry(g.month, 'Вложение ${fmtUsd(inv)} в бизнес не окупилось (шанс ${(p * 100).round()}% не сработал).', 'expense'));
+            }
+          }, hint: 'Шанс $bizInvestChancePct% (Инициатива ≥ ${Balance.cardBizInvestSkillThreshold.round()} → ${(Balance.cardBizInvestSuccessSkill * 100).round()}%, иначе ${(Balance.cardBizInvestSuccessBase * 100).round()}%) · успех: разовый доход ${fmtUsd(bizInvestBack)} после налогов · неудача: деньги потеряны, стресс +6', result: 'Итог вложения в бизнес (проверка Инициативы).'),
+        EventChoice('Оставить резерв', (g) {}, hint: 'Без риска · наличные остаются у вас', result: 'Деньги оставлены в резерве.'),
+      ],
+    ));
+  }
 
   // Онлайн-бизнес (интернет-магазин, цифровой продукт): вирусный спрос.
   final onlineBase = g.expectedMonthlyOf(onlineKinds, withBoost: false);
@@ -1061,12 +1472,16 @@ List<GameEvent> buildEventDeck(GameState g) {
 
   // Поломка оборудования: платный сервис или бесплатный «знакомый» с риском 40%.
   final equipValue = g.businessesOf(equipmentKinds).fold(0.0, (a, b) => a + b.value);
-  final equipRepair = equipValue * 0.03;
+  final equipRepairGross = equipValue * 0.03;
+  final equipRepair = g.repairBill(equipRepairGross);
+  final equipDisc = g.repairDiscountPct > 0.001
+      ? ' Скидка поставщика −${(g.repairDiscountPct * 100).round()}%: к оплате ${fmtUsd(equipRepair)} вместо ${fmtUsd(equipRepairGross)}.'
+      : '';
   deck.add(GameEvent(
     id: 'g_biz_equipment',
     weight: _w('g_biz_equipment'),
     title: 'Поломка оборудования',
-    text: 'В оборудовании бизнеса (вендинг, сервис ремонта, кофейня, фудтрак) случилась поломка: ремонт в сервисе — ${fmtUsd(equipRepair)} (3% стоимости оборудования). '
+    text: 'В оборудовании бизнеса (вендинг, сервис ремонта, кофейня, фудтрак) случилась поломка: ремонт в сервисе — ${fmtUsd(equipRepair)} (3% стоимости оборудования).$equipDisc '
         'Можно оплатить ремонт (наличные / продажа активов / рассрочка +15%) или попросить знакомого мастера починить бесплатно — но есть риск 40%, что ремонт не поможет '
         'и прибыль направления просядет на 40% на 1 мес.',
     tone: EventTone.negative,
@@ -1079,6 +1494,7 @@ List<GameEvent> buildEventDeck(GameState g) {
         payLabel: 'Оплатить ремонт',
         amount: equipRepair,
         reason: 'ремонт оборудования бизнеса',
+        beforePay: (g2) => g2.consumeRepairDiscount(),
         onPaid: (g2) => g2.addStress(3, reason: 'поломка оборудования'),
       ),
       EventChoice('Починить у знакомого бесплатно', (g) {
@@ -1131,6 +1547,55 @@ List<GameEvent> buildEventDeck(GameState g) {
     ],
   ));
 
+  // Взять кредит сейчас или отказаться (v0.9, §4C): встроенный расчёт банка
+  // (evaluateLoan); Дисциплина ≥ 3 снижает риск просрочки (стресс +3 вместо +6),
+  // Финграмотность ≥ 4.5 открывает сравнение полной переплаты.
+  final creditOfferAmount = g.monthlyIncome * Balance.cardCreditOfferIncomeShare;
+  final creditOffer = g.evaluateLoan(creditOfferAmount, termMonths: Balance.loanDefaultTermMonths);
+  final creditDisc = g.skills[Skill.discipline]!;
+  final creditLit = g.skills[Skill.literacy]!;
+  final creditShowFull = creditLit >= Balance.cardCreditOfferLiteracy;
+  final creditStress = Balance.cardCreditOfferStress;
+  if (g.bankAvailable && g.bankLoan <= 0.01 && g.monthlyIncome > 1 &&
+      g.cash + 1e-6 < creditOfferAmount && creditOffer.approved) {
+    deck.add(GameEvent(
+      id: 'g_credit_offer',
+      weight: _w('g_credit_offer'),
+      title: 'Взять кредит сейчас или отказаться',
+      text: 'Банк предлагает кредит ${fmtUsd(creditOfferAmount)} (${(Balance.cardCreditOfferIncomeShare * 100).round()}% месячного дохода) на ${creditOffer.termMonths} мес. '
+          'Встроенный расчёт: ставка ${creditOffer.rate.toStringAsFixed(1)}%, платёж ${fmtUsd(creditOffer.monthlyPayment)}/мес, '
+          'DTI ${(creditOffer.dtiAfter * 100).round()}% из ${(creditOffer.maxDti * 100).round()}%, платежи по долгам ${(creditOffer.debtServiceAfter * 100).round()}% из ${(creditOffer.maxDebtService * 100).round()}% дохода. '
+          '${creditShowFull ? 'Полная выплата ${fmtUsd(creditOffer.totalPaid)}, переплата ${fmtUsd(creditOffer.overpayment)} (${(creditOffer.overpayment / math.max(1.0, creditOfferAmount) * 100).round()}% суммы).' : 'Финграмотность ≥ ${Balance.cardCreditOfferLiteracy.toStringAsFixed(1)} (сейчас ${creditLit.toStringAsFixed(1)}) покажет полную переплату.'} '
+          'Дисциплина ${creditDisc.toStringAsFixed(1)}: при ≥ ${Balance.cardCreditOfferDisciplineRisk.round()} риск просрочки низкий (план платежей), иначе выше.',
+      tone: EventTone.choice,
+      available: (g) =>
+          g.bankAvailable &&
+          g.bankLoan <= 0.01 &&
+          g.monthlyIncome > 1 &&
+          g.cash + 1e-6 < g.monthlyIncome * Balance.cardCreditOfferIncomeShare &&
+          g.evaluateLoan(g.monthlyIncome * Balance.cardCreditOfferIncomeShare, termMonths: Balance.loanDefaultTermMonths).approved,
+      requires: 'Доступен банковский кредит · действующего кредита нет · наличных меньше суммы кредита',
+      concept: 'Кредит: полная стоимость и дисциплина платежей',
+      choices: [
+        EventChoice('Взять кредит ${fmtUsd(creditOfferAmount)}', (g) {
+          final amount = g.monthlyIncome * Balance.cardCreditOfferIncomeShare;
+          final o = g.takeEventLoan(amount, termMonths: Balance.loanDefaultTermMonths);
+          if (o != null) {
+            final lowRisk = g.skills[Skill.discipline]! >= Balance.cardCreditOfferDisciplineRisk;
+            if (lowRisk) {
+              g.addStress(Balance.cardCreditOfferStress, reason: 'кредит по плану');
+              g.goodDecisions++;
+            } else {
+              g.addStress(Balance.cardCreditOfferStress * 2, reason: 'кредит без плана платежей');
+              g.badDecisions++;
+            }
+          }
+        }, hint: 'Встроенный расчёт: платёж ${fmtUsd(creditOffer.monthlyPayment)}/мес × ${creditOffer.termMonths} мес = ${fmtUsd(creditOffer.totalPaid)}${creditShowFull ? ', переплата ${fmtUsd(creditOffer.overpayment)}' : ' (Финграмотность ≥ ${Balance.cardCreditOfferLiteracy.toStringAsFixed(1)} откроет переплату)'} · Дисциплина ≥ ${Balance.cardCreditOfferDisciplineRisk.round()}: стресс +${creditStress.round()} · иначе стресс +${(creditStress * 2).round()} и риск просрочки выше · без траты действия', result: 'Кредит взят: платёж включён в обязательные расходы.'),
+        EventChoice('Отказаться от кредита', (g) {}, hint: 'Без долга · без изменений', result: 'От кредита отказались.'),
+      ],
+    ));
+  }
+
   // ---------- НАЦИОНАЛЬНЫЕ ----------
   if (c.iso == 'USA') {
     if (g.expanded) {
@@ -1138,15 +1603,15 @@ List<GameEvent> buildEventDeck(GameState g) {
           id: 'us_medical',
           title: 'Медицинская страховка не всё покрыла',
           lead: 'Счёт за лечение —',
-          gross: g.monthlyIncome * 1.2,
+          gross: g.baseExpenses * Balance.cardMedicalBillBaseShare,
           concept: 'Медицинские расходы и страховка'));
     } else {
-      final cost = g.monthlyIncome * 1.2;
+      final cost = g.baseExpenses * Balance.cardMedicalBillBaseShare;
       deck.add(GameEvent(
         id: 'us_medical',
         weight: _w('us_medical'),
         title: 'Медицинская страховка не всё покрыла',
-        text: 'Счёт за лечение — ${fmtUsd(cost)}. В США медицина — главный источник долгов. '
+        text: 'Счёт за лечение — ${fmtUsd(cost)} (${(Balance.cardMedicalBillBaseShare * 100).round()}% базовых расходов; устойчивость смягчает стресс, но не сумму). В США медицина — главный источник долгов. '
             'Оплата — наличными, с продажей активов или в рассрочку (+20%).',
         tone: EventTone.negative,
         heavy: true,
