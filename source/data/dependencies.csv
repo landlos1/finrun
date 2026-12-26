@@ -65,3 +65,14 @@ D63,импульсивная покупка,оплата,явно: наличн�
 D64,жильё,доступность,роли: арендатор (g_rent; x_home); собственник (x_home); арендодатель (g_rent_repair; g_rent_vacancy; g_landlord_good),0,недоступные карточки не занимают колоду
 D65,полис,пересмотр,x_policy_review: исключение самого давнего полиса; спор при Финграмотности ≥ 4.5,0,только expanded и при активном полисе
 D66,пирамида,решение,g_pyramid: вложение 30% оклада; Финграмотность ≥ 6.0 распознаёт до вложения; иначе потеря,0,только наличные
+D67,бизнес-каталог,цена бизнеса,businessPriceOf(kind) = месячный оклад × business.priceMonths[kind] (0.8…4.6 оклада для 7 видов),0,1 действие; только наличные; в PRK недоступно
+D68,бизнес,ожидаемая прибыль,value × (baseMonthlyPct + skillBonusPct × навык вида)/100 × ramp × (1 + boost); ставка clamp minMonthlyPct…maxMonthlyPct,0,чистая: после операционных расходов; до личных налогов; OPEX в расходах месяца не начисляется
+D69,бизнес,фактическая прибыль месяца,rate = base+bonus ± monthlySigmaPct×z; clamp min…max; profit = value × rate/100 × ramp × (1 + boost),1,на каждой получке (классика и expanded); monthsOwned++; boostMonths--; в пассив и налог на пассив
+D70,убыток бизнеса,наличные,cash < 0: классика → consumerDebt += −cash; expanded → unpaidBills += −cash; cash = 0; pTax = max(0; pGross) × passiveTaxRate,0,наличные не уходят в минус
+D71,цифровой продукт,этап запуска,rampMonths = 2; rampFactor = 0.35,2,только BusinessKind.digital; первые 2 получки 35% прибыли; затем полная
+D72,бизнес-события,вид бизнеса,businessesOf(kinds) / expectedMonthlyOf(kinds; withBoost: false) / boostBusinesses(kinds; pct; months),0,g_biz_viral; g_biz_location; g_biz_ads; g_biz_bulk_order; g_biz_season; g_biz_supplier_delay; g_biz_inspection; g_biz_equipment + g_business_contract/breakdown
+D73,кредит банка,аннуитет,annuityPayment(P; r; n) = P×r/(1−(1+r)^−n); termMonths из {6; 12; 24}; maxDti = 0.35 + 0.35 × (Связи+Харизма)/2 / 10,0,один активный кредит банка; отказ при DTI > maxDti или bankLoan > 0.01
+D74,кредит банка,платёж месяца,проценты = bankLoan × bankRate/100/12; due = min(bankPayment; bankLoan + проценты); paid → проценты; затем основной долг,1,классика: в need (каскад spend); expanded: шаг 3.5 после карты из наличных; нехватка → missed bank; проценты капитализируются
+D75,досрочное погашение,пересчёт кредита,payDebt: bankLoan −= paid; bankPayment = annuityPayment(bankLoan; bankRate; bankMonthsLeft),0,1 действие; срок сохраняется; полное погашение → _closeBankLoan (bankPayment = 0; bankMonthsLeft = 0)
+D76,выбор суммы (UI),пересчёт сделки,AmountPicker (шаги 0…steps): кредит — шаг 25% оклада; акции — UnitPrice = 5% оклада; золото — шаг 5% оклада,0,кнопки −/+ и ползунок меняют одно значение; неактивная кнопка с причиной; журнал фиксирует сделку
+D77,рынок бизнеса,продажа/покупка,market_business: одно предприятие × (1.15…1.40); налог на прирост; opp_business: готовый бизнес вида × 0.8 (buyBusinessAt),0,скидка 20% в opp_business без траты действия

@@ -158,7 +158,7 @@ void main() {
     g4.stocks = 5000;
     g4.deposit = 5000;
     g4.rentalValue = 20000;
-    g4.businessValue = 10000;
+    g4.addBusiness(BusinessKind.repair, 10000);
     g4.skills[Skill.career] = 2.0;
     ids = avail(g4);
     expect(
@@ -390,7 +390,7 @@ void main() {
     g.stocks = 8000;
     g.gold = 4000;
     g.rentalValue = 20000;
-    g.businessValue = 12000;
+    g.addBusiness(BusinessKind.repair, 12000);
     g.ownsHome = true;
     g.homeValue = 50000;
     g.carValue = 12000;
@@ -522,7 +522,7 @@ void main() {
     expect(gf2.deposit, closeTo(10000 * (1 - Balance.depositFeeShare), 0.01));
   });
 
-  test('инварианты событий: balance.json → events, генератор синхронен, реестр D48–D59', () {
+  test('инварианты событий: balance.json → events, генератор синхронен, реестр D48–D77', () {
     final bal = jsonDecode(File('../data/balance.json').readAsStringSync()) as Map<String, dynamic>;
     final ev = bal['events'] as Map<String, dynamic>;
     expect(Balance.eventCooldown, ev['cooldown']);
@@ -559,7 +559,7 @@ void main() {
 
     final csv = File('../data/dependencies.csv').readAsStringSync().trim().split('\n');
     final ids = csv.skip(1).where((l) => l.trim().isNotEmpty).map((l) => l.split(',').first.trim()).toSet();
-    for (var i = 48; i <= 66; i++) {
+    for (var i = 48; i <= 77; i++) {
       expect(ids, contains('D$i'), reason: 'в реестре нет ребра D$i');
     }
     for (final line in csv.skip(1).where((l) => l.trim().isNotEmpty)) {
@@ -613,7 +613,7 @@ void main() {
       g.stocks = 8000;
       g.gold = 4000;
       g.rentalValue = 20000;
-      g.businessValue = 12000;
+      g.addBusiness(BusinessKind.repair, 12000);
       g.carValue = 12000;
       g.skills[Skill.career] = 5.0;
       g.skills[Skill.network] = 5.0;

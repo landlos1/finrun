@@ -191,36 +191,52 @@ void main() {
     expect(rus.log.last.text, contains('PTI'));
   });
 
-  test('бизнес: доходность 8% + 1.2 × Инициативность, OPEX 2%/год, риск спроса ±20%', () {
+  test('бизнес: каталог видов — цена, чистая прибыль после OPEX, риск и навык', () {
     final g = newGame(byIso('USA'), seed: 2);
     g.cash = 100000;
-    final price = g.businessPrice;
-    expect(price, closeTo(4 * 3150, 0.01));
-    g.buyBusiness();
+    // 7 видов бизнеса в каталоге, у каждого своя цена, прибыль, риск и навык.
+    expect(BusinessKind.values.length, 7);
+    expect(Balance.businessPriceMonths.length, 7);
+    expect(Balance.businessBaseMonthlyPct.length, 7);
+    expect(Balance.businessMonthlySigmaPct.length, 7);
+
+    // Вендинг: цена 0.8 оклада, база 6.5%/мес, навык — Дисциплина (+0.15 п.п. за 1.0).
+    final price = g.businessPriceOf(BusinessKind.vending);
+    expect(price, closeTo(g.monthlyIncome * 0.8, 0.01));
+    expect(g.businessBaseRatePct(BusinessKind.vending), closeTo(6.5, 1e-9));
+    final cash0 = g.cash;
+    final exp0 = g.monthlyExpenses;
+    g.buyBusiness(BusinessKind.vending);
+    expect(g.businesses.length, 1);
     expect(g.businessValue, closeTo(price, 0.01));
-    expect(g.businessYieldPct, closeTo(8.0, 1e-9));
-    expect(g.businessMonthlyIncome, closeTo(price * 0.08 / 12, 0.01));
-    expect(g.businessOpexMonthly, closeTo(price * 0.02 / 12, 0.01));
-    expect(g.monthlyExpenses, closeTo(3150 + price * 0.02 / 12, 0.01));
-    expect(g.passiveIncome, closeTo(price * 0.08 / 12 * (1 - 0.22), 0.01));
+    expect(g.cash, closeTo(cash0 - price, 0.01));
+    expect(g.actionsLeft, 1);
+    expect(g.businessExpectedMonthly(g.businesses.single), closeTo(price * 0.065, 0.01));
+    // Прибыль показывается после операционных расходов: расходы месяца не растут.
+    expect(g.monthlyExpenses, closeTo(exp0, 0.01));
+    expect(g.businessMonthlyIncome, closeTo(price * 0.065, 0.01));
+    expect(g.passiveIncome, closeTo(price * 0.065 * (1 - g.passiveTaxRate), 0.01));
 
-    g.skills[Skill.initiative] = 5.0;
-    expect(g.businessYieldPct, closeTo(8 + 1.2 * 5, 1e-9));
-    expect(g.businessMonthlyIncome, closeTo(price * 0.14 / 12, 0.01));
+    // Навык бизнеса повышает ожидаемую прибыль.
+    g.skills[Skill.discipline] = 5.0;
+    expect(g.businessBaseRatePct(BusinessKind.vending), closeTo(6.5 + 0.15 * 5, 1e-9));
+    expect(g.businessMonthlyIncome, closeTo(price * (6.5 + 0.15 * 5) / 100, 0.01));
 
+    // Месяц: фактическая прибыль в пределах диапазона min…max, счётчик месяцев растёт.
     advanceMonth(g);
-    expect(g.businessDemandFactor, inInclusiveRange(0.4, 1.6));
-    expect(g.businessMonthlyIncome, closeTo(price * 0.14 / 12 * g.businessDemandFactor, 0.01));
+    expect(g.lastBusinessIncome, inInclusiveRange(price * 0.045, price * 0.085));
+    expect(g.businesses.single.monthsOwned, 1);
+    expect(g.lastBusinessExpected, closeTo(price * (6.5 + 0.15 * 5) / 100, 0.01));
 
-    // Инвариант отсутствия безрискового рычага: max доходность бизнеса ≤ ставка кредита + риск-премия.
-    for (final c in kCountries) {
-      final gg = newGame(c, seed: 1);
-      if (!gg.businessAvailable) continue;
-      final maxYield = Balance.businessYieldBasePct + Balance.businessYieldPerInitiativePct * Balance.skillMax;
-      expect(maxYield, lessThanOrEqualTo(c.lendingRate + Balance.businessRiskPremiumPct), reason: c.iso);
-    }
+    // Рискованные виды: выше потенциал и выше разброс (σ), чем у низкорисковых.
+    expect(Balance.businessMonthlySigmaPct[BusinessKind.digital.index], greaterThan(Balance.businessMonthlySigmaPct[BusinessKind.vending.index]));
+    expect(Balance.businessMaxMonthlyPct[BusinessKind.foodtruck.index], greaterThan(Balance.businessMaxMonthlyPct[BusinessKind.storage.index]));
+
+    // В КНДР частный бизнес недоступен.
+    final prk = newGame(byIso('PRK'), seed: 1)..cash = 100000;
+    prk.buyBusiness(BusinessKind.vending);
+    expect(prk.businesses, isEmpty);
   });
-
   test('кредит: одобрение, отказ при нагрузке, влияние связей и харизмы', () {
     final usd = byIso('USA');
     final g = newGame(usd, seed: 3);
@@ -546,9 +562,11 @@ void main() {
     expect(g.passiveIncome, closeTo(g.rentalMonthlyIncome * (1 - g.passiveTaxRate), 0.01));
     expect(g.actionsLeft, 1);
 
-    g.buyBusiness();
-    expect(g.businessOpexMonthly, closeTo(g.businessValue * 0.02 / 12, 0.01));
-    expect(g.monthlyExpenses, closeTo(expenses0 + g.rentalOwnershipCostMonthly + g.businessOpexMonthly, 0.01));
+    final expBeforeBiz = g.monthlyExpenses;
+    g.buyBusiness(BusinessKind.vending);
+    expect(g.businesses.length, 1);
+    expect(g.businessValue, closeTo(g.businessPriceOf(BusinessKind.vending), 0.01));
+    expect(g.monthlyExpenses, closeTo(expBeforeBiz, 0.01), reason: 'бизнес: прибыль уже после операционных расходов');
   });
 
   test('стресс и выгорание: порог 70, доход −20% на 2 месяца, устойчивость смягчает', () {
@@ -720,12 +738,15 @@ void main() {
     expect(time['monthsTarget'], Balance.monthsTarget);
     expect((skills['studyPriceBase'] as num).toDouble(), Balance.studyPriceBase);
     expect((skills['studyPriceMax'] as num).toDouble(), Balance.studyPriceMax);
-    expect((skills['businessYieldBasePct'] as num).toDouble(), Balance.businessYieldBasePct);
-    expect((skills['businessYieldPerInitiativePct'] as num).toDouble(), Balance.businessYieldPerInitiativePct);
+    final business = bal['business'] as Map<String, dynamic>;
+    expect([for (final v in business['priceMonths'] as List) (v as num).toDouble()], Balance.businessPriceMonths);
+    expect([for (final v in business['baseMonthlyPct'] as List) (v as num).toDouble()], Balance.businessBaseMonthlyPct);
+    expect([for (final v in business['skillIndex'] as List) (v as num).toInt()], Balance.businessSkillIndex);
+    expect(Balance.businessPriceMonths.length, BusinessKind.values.length);
     expect((credit['maxPti'] as num).toDouble(), Balance.maxPti);
     expect((credit['bankruptcyOverdueMonths'] as num).toInt(), Balance.bankruptcyOverdueMonths);
+    expect([for (final v in credit['loanTermOptionsMonths'] as List) (v as num).toInt()], Balance.loanTermOptionsMonths);
     expect((assets['charityShareIncome'] as num).toDouble(), Balance.charityShareIncome);
-    expect((assets['businessRiskPremiumPct'] as num).toDouble(), Balance.businessRiskPremiumPct);
     final wSum = weights.values.fold<double>(0, (a, b) => a + (b as num).toDouble());
     expect(wSum, closeTo(Balance.scoreWeights.reduce((a, b) => a + b), 1e-9));
     expect(wSum, closeTo(1.0, 1e-9));

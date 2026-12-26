@@ -29,8 +29,6 @@ const map = [
   ['careerAnnualGrowthPct', 'double', raw.skills.careerAnnualGrowthPct],
   ['negotiationBaseThreshold', 'double', raw.skills.negotiationBaseThreshold],
   ['genderNegotiationPenalty', 'double', raw.skills.genderNegotiationPenalty],
-  ['businessYieldBasePct', 'double', raw.skills.businessYieldBasePct],
-  ['businessYieldPerInitiativePct', 'double', raw.skills.businessYieldPerInitiativePct],
   ['doodadResistThreshold', 'double', raw.skills.doodadResistThreshold],
   ['scamThreshold', 'double', raw.skills.scamThreshold],
   ['scamHardThreshold', 'double', raw.skills.scamHardThreshold],
@@ -53,6 +51,8 @@ const map = [
   ['bankruptcyDebtToIncome', 'double', raw.credit.bankruptcyDebtToIncome],
   ['bankruptcyOverdueMonths', 'int', raw.credit.bankruptcyOverdueMonths],
   ['loanAmountsMonths', 'List<int>', raw.credit.loanAmountsMonths],
+  ['loanTermOptionsMonths', 'List<int>', raw.credit.loanTermOptionsMonths],
+  ['loanDefaultTermMonths', 'int', raw.credit.loanDefaultTermMonths],
 
   ['incomeIndexShare', 'double', raw.inflation.incomeIndexShare],
   ['incomeLagMonths', 'int', raw.inflation.incomeLagMonths],
@@ -61,10 +61,8 @@ const map = [
   ['worldInflationAnchorPct', 'double', raw.inflation.worldInflationAnchorPct],
 
   ['stockDividendPct', 'double', raw.assets.stockDividendPct],
-  ['businessPriceExpensesMult', 'double', raw.assets.businessPriceExpensesMult],
-  ['businessOpexPct', 'double', raw.assets.businessOpexPct],
-  ['businessDemandSigma', 'double', raw.assets.businessDemandSigma],
-  ['businessRiskPremiumPct', 'double', raw.assets.businessRiskPremiumPct],
+  ['stockUnitPricePct', 'double', raw.assets.stockUnitPricePct],
+  ['tradeStepShare', 'double', raw.assets.tradeStepShare],
   ['rentalVacancyPct', 'double', raw.assets.rentalVacancyPct],
   ['rentalRepairPct', 'double', raw.assets.rentalRepairPct],
   ['homeOwnershipCostPct', 'double', raw.assets.homeOwnershipCostPct],
@@ -117,6 +115,17 @@ const map = [
   ['idleCashPillows', 'double', raw.score.idleCashPillows],
   ['bankruptCap', 'int', raw.score.bankruptCap],
   ['freedomFloor', 'int', raw.score.freedomFloor],
+
+  // Бизнесы (v0.6): каталог из 7 видов, порядок = BusinessKind.values.
+  ['businessPriceMonths', 'List<double>', raw.business.priceMonths],
+  ['businessBaseMonthlyPct', 'List<double>', raw.business.baseMonthlyPct],
+  ['businessMonthlySigmaPct', 'List<double>', raw.business.monthlySigmaPct],
+  ['businessMinMonthlyPct', 'List<double>', raw.business.minMonthlyPct],
+  ['businessMaxMonthlyPct', 'List<double>', raw.business.maxMonthlyPct],
+  ['businessSkillBonusPct', 'List<double>', raw.business.skillBonusPct],
+  ['businessSkillIndex', 'List<int>', raw.business.skillIndex],
+  ['businessRampMonths', 'List<int>', raw.business.rampMonths],
+  ['businessRampFactor', 'List<double>', raw.business.rampFactor],
 
   // События: выбор, доступность, кулдауны и поведенческие константы (v0.5).
   ['eventCooldown', 'int', raw.events.cooldown],

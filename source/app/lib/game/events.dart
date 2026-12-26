@@ -755,15 +755,24 @@ List<GameEvent> buildEventDeck(GameState g) {
     ),
   ));
 
+  // --- Бизнесы (v0.6): 7 видов, прибыль после OPEX, у каждого вида свои риски и события ---
+  const onlineKinds = {BusinessKind.ecommerce, BusinessKind.digital};
+  const equipmentKinds = {BusinessKind.vending, BusinessKind.repair, BusinessKind.coffee, BusinessKind.foodtruck};
+  const goodsKinds = {BusinessKind.ecommerce, BusinessKind.foodtruck, BusinessKind.coffee};
+  const seasonalKinds = {BusinessKind.foodtruck, BusinessKind.coffee};
+  const supplyKinds = {BusinessKind.ecommerce, BusinessKind.repair};
+  const adKinds = {BusinessKind.ecommerce, BusinessKind.coffee, BusinessKind.digital};
+
   final contractAdvance = g.businessMonthlyIncome * 1.5;
   deck.add(GameEvent(
     id: 'g_business_contract',
     title: 'Новый контракт',
-    text: 'Крупный клиент подписал контракт: аванс ${fmtUsd(contractAdvance)} (1.5 месячной прибыли бизнеса).',
+    text: 'Крупный клиент подписал контракт: аванс ${fmtUsd(contractAdvance)} (1.5 ожидаемой месячной прибыли бизнесов). '
+        'Разовый доход после налогов, в пассив и цель свободы не входит.',
     tone: EventTone.positive,
-    available: (g) => g.businessValue > 1,
-    requires: 'Есть бизнес',
     concept: 'Выручка и контракты бизнеса',
+    available: (g) => g.businesses.isNotEmpty,
+    requires: 'Есть бизнес',
     choices: [
       EventChoice('Подписать контракт (${fmtUsd(contractAdvance)})', (g) {
         g.creditOneOff(contractAdvance, kind: 'business', reason: 'аванс по контракту');
@@ -775,20 +784,240 @@ List<GameEvent> buildEventDeck(GameState g) {
   final repairBizCost = g.businessValue * 0.02;
   deck.add(GameEvent(
     id: 'g_business_breakdown',
-    title: 'Сбой оборудования',
-    text: 'Оборудование в бизнесе вышло из строя: простой и ремонт — ${fmtUsd(repairBizCost)} (2% стоимости бизнеса). '
+    title: 'Сбой в работе бизнеса',
+    text: 'В бизнесе случился сбой: простой и срочное устранение — ${fmtUsd(repairBizCost)} (2% стоимости бизнесов). '
         'Оплата — наличными, с продажей активов или в рассрочку (+15%).',
     tone: EventTone.negative,
-    available: (g) => g.businessValue > 1,
-    requires: 'Есть бизнес',
     concept: 'Операционные риски бизнеса',
+    available: (g) => g.businesses.isNotEmpty,
+    requires: 'Есть бизнес',
     choices: _billChoices(
       g,
-      payLabel: 'Оплатить ремонт',
+      payLabel: 'Оплатить устранение сбоя',
       amount: repairBizCost,
-      reason: 'ремонт оборудования',
-      onPaid: (g2) => g2.addStress(4, reason: 'сбой оборудования'),
+      reason: 'сбой в работе бизнеса',
+      onPaid: (g2) => g2.addStress(4, reason: 'сбой в работе бизнеса'),
     ),
+  ));
+
+  // Онлайн-бизнес (интернет-магазин, цифровой продукт): вирусный спрос.
+  final onlineBase = g.expectedMonthlyOf(onlineKinds, withBoost: false);
+  final viralKeepCost = onlineBase * 0.3;
+  deck.add(GameEvent(
+    id: 'g_biz_viral',
+    title: 'Вирусная публикация',
+    text: 'Публикация о вашем онлайн-бизнесе разошлась по соцсетям: заказов больше обычного. '
+        'Ожидаемая прибыль направления ≈ ${fmtUsd(onlineBase)}/мес. Всплеск можно просто принять или вложить ${fmtUsd(viralKeepCost)} в удержание клиентов.',
+    tone: EventTone.positive,
+    available: (g) => g.businessesOf(onlineKinds).isNotEmpty,
+    requires: 'Есть интернет-магазин или цифровой продукт',
+    concept: 'Спрос и охват в онлайне',
+    choices: [
+      EventChoice('Принять поток заказов', (g) {
+        g.boostBusinesses(onlineKinds, 0.6, 1);
+        g.addStress(4, reason: 'наплыв заказов');
+        g.goodDecisions++;
+      }, hint: 'Прибыль интернет-магазина и цифрового продукта +60% на 1 мес (≈ +${fmtUsd(onlineBase * 0.6)}) · стресс +4', result: 'Поток заказов принят: +60% к прибыли онлайн-направлений на месяц.'),
+      if (g.cash + 1e-6 >= viralKeepCost)
+        EventChoice('Вложить в удержание клиентов (${fmtUsd(viralKeepCost)})', (g) {
+          g.payFromCash(viralKeepCost, reason: 'удержание клиентов');
+          g.boostBusinesses(onlineKinds, 0.7, 2);
+          g.addStress(2, reason: 'рост онлайн-бизнеса');
+          g.goodDecisions++;
+        }, hint: 'Стоимость ${fmtUsd(viralKeepCost)} наличными · прибыль +70% на 2 мес (≈ +${fmtUsd(onlineBase * 0.7 * 2)} за 2 мес) · стресс +2', result: 'Клиенты удержаны: +70% к прибыли онлайн-направлений на 2 месяца.'),
+    ],
+  ));
+
+  // Фудтрак: удачная локация.
+  final truckBase = g.expectedMonthlyOf({BusinessKind.foodtruck}, withBoost: false);
+  final moveCost = truckBase * 0.5;
+  deck.add(GameEvent(
+    id: 'g_biz_location',
+    title: 'Удачная локация',
+    text: 'Освободилось место у бизнес-центра с хорошим потоком людей. Переезд и согласования — ${fmtUsd(moveCost)} наличными '
+        '(около 0.5 месячной прибыли фудтрака), зато на новом месте прибыль +30% на 3 мес. Сейчас поток даёт ≈ ${fmtUsd(truckBase)}/мес.',
+    tone: EventTone.choice,
+    available: (g) => g.businessesOf({BusinessKind.foodtruck}).isNotEmpty,
+    requires: 'Есть фудтрак / киоск',
+    concept: 'Локация и трафик клиентов',
+    choices: [
+      if (g.cash + 1e-6 >= moveCost)
+        EventChoice('Переехать (${fmtUsd(moveCost)})', (g) {
+          g.payFromCash(moveCost, reason: 'переезд фудтрака');
+          g.boostBusinesses({BusinessKind.foodtruck}, 0.3, 3);
+          g.goodDecisions++;
+        }, hint: 'Стоимость ${fmtUsd(moveCost)} наличными · прибыль фудтрака +30% на 3 мес (≈ +${fmtUsd(truckBase * 0.3 * 3)} за 3 мес)', result: 'Фудтрак переехал на бойкое место: +30% к прибыли на 3 месяца.'),
+      EventChoice('Остаться на старом месте', (g) {}, hint: 'Без затрат и без изменений', result: 'Остались на прежнем месте.'),
+    ],
+  ));
+
+  // Реклама для брендозависимых и онлайн-направлений.
+  final adBase = g.expectedMonthlyOf(adKinds, withBoost: false);
+  final adCost = adBase * 0.4;
+  deck.add(GameEvent(
+    id: 'g_biz_ads',
+    title: 'Рекламная кампания',
+    text: 'Маркетинговое агентство предлагает кампанию для ваших направлений (интернет-магазин, кофейня, цифровой продукт) за ${fmtUsd(adCost)} наличными. '
+        'Успех (шанс 60%) — прибыль +50% на 2 мес (≈ +${fmtUsd(adBase * 0.5 * 2)}); провал — деньги потрачены впустую.',
+    tone: EventTone.choice,
+    available: (g) => g.businessesOf(adKinds).isNotEmpty,
+    requires: 'Есть интернет-магазин, кофейня или цифровой продукт',
+    concept: 'Реклама и окупаемость маркетинга',
+    choices: [
+      if (g.cash + 1e-6 >= adCost)
+        EventChoice('Запустить кампанию (${fmtUsd(adCost)})', (g) {
+          g.payFromCash(adCost, reason: 'рекламная кампания');
+          if (g.rng.nextDouble() < 0.6) {
+            g.boostBusinesses(adKinds, 0.5, 2);
+            g.goodDecisions++;
+            g.log.add(GameLogEntry(g.month, 'Рекламная кампания удалась: прибыль направлений +50% на 2 мес.', 'event'));
+          } else {
+            g.addStress(3, reason: 'неудачная реклама');
+            g.badDecisions++;
+            g.log.add(GameLogEntry(g.month, 'Рекламная кампания не окупилась: ${fmtUsd(adCost)} потеряны.', 'expense'));
+          }
+        }, hint: 'Стоимость ${fmtUsd(adCost)} наличными · шанс 60%: прибыль +50% на 2 мес (≈ +${fmtUsd(adBase * 0.5 * 2)}) · провал: деньги потеряны, стресс +3', result: 'Итог рекламной кампании (успех — +50% на 2 мес, провал — потеря вложений).'),
+      EventChoice('Отказаться от рекламы', (g) {}, hint: 'Без затрат и без изменений', result: 'От рекламы отказались.'),
+    ],
+  ));
+
+  // Оптовый заказ: нужны свободные наличные на закупку.
+  final bulkBase = g.expectedMonthlyOf(goodsKinds, withBoost: false);
+  final bulkCost = bulkBase * 0.5;
+  final bulkPay = bulkBase * 1.25;
+  deck.add(GameEvent(
+    id: 'g_biz_bulk_order',
+    title: 'Крупный оптовый заказ',
+    text: 'Оптовый клиент готов выкупить большую партию, но материалы и закупку нужно оплатить сразу — ${fmtUsd(bulkCost)} наличными (0.5 месячной прибыли направлений). '
+        'Оплата от клиента — ${fmtUsd(bulkPay)} после налогов (разовый доход). Без свободных наличных заказ уйдёт конкуренту.',
+    tone: EventTone.choice,
+    available: (g) => g.businessesOf(goodsKinds).isNotEmpty,
+    requires: 'Есть интернет-магазин, фудтрак или кофейня',
+    concept: 'Оборотный капитал и оптовые заказы',
+    choices: [
+      if (g.cash + 1e-6 >= bulkCost)
+        EventChoice('Взять заказ: закупка ${fmtUsd(bulkCost)}', (g) {
+          g.payFromCash(bulkCost, reason: 'закупка под оптовый заказ');
+          g.creditOneOff(bulkPay, kind: 'business', reason: 'оптовый заказ');
+          g.goodDecisions++;
+        }, hint: 'Оплата материалов ${fmtUsd(bulkCost)} наличными · разовый доход ${fmtUsd(bulkPay)} после налогов (≈ +${fmtUsd(bulkPay - bulkCost)} к наличным)', result: 'Оптовый заказ выполнен: закупка окупилась разовым доходом после налогов.'),
+      EventChoice('Отказаться от заказа', (g) {}, hint: 'Без затрат · клиент уйдёт к конкуренту', result: 'От оптового заказа отказались.'),
+    ],
+  ));
+
+  // Сезонный спад у фудтрака и кофейни.
+  final seasonBase = g.expectedMonthlyOf(seasonalKinds, withBoost: false);
+  final seasonPromo = seasonBase * 0.25;
+  deck.add(GameEvent(
+    id: 'g_biz_season',
+    title: 'Мёртвый сезон',
+    text: 'Сезонный спад: поток гостей у фудтрака и кофейни упал. Если переждать, прибыль снизится на 25% на 2 мес (≈ −${fmtUsd(seasonBase * 0.25)}/мес от ${fmtUsd(seasonBase)}/мес). '
+        'Можно провести акцию «горячее предложение» за ${fmtUsd(seasonPromo)} наличными — тогда спад мягче: −10% на 1 мес.',
+    tone: EventTone.negative,
+    available: (g) => g.businessesOf(seasonalKinds).isNotEmpty,
+    requires: 'Есть фудтрак / киоск или кофейня',
+    concept: 'Сезонность и загрузка бизнеса',
+    choices: [
+      if (g.cash + 1e-6 >= seasonPromo)
+        EventChoice('Провести акцию (${fmtUsd(seasonPromo)})', (g) {
+          g.payFromCash(seasonPromo, reason: 'акция в мёртвый сезон');
+          g.boostBusinesses(seasonalKinds, -0.1, 1);
+          g.goodDecisions++;
+        }, hint: 'Стоимость ${fmtUsd(seasonPromo)} наличными · спад мягче: −10% на 1 мес · стресс без изменений', result: 'Акция поддержала спрос: −10% к прибыли на 1 месяц.'),
+      EventChoice('Переждать спад', (g) {
+        g.boostBusinesses(seasonalKinds, -0.25, 2);
+        g.addStress(3, reason: 'сезонный спад');
+      }, hint: 'Прибыль фудтрака и кофейни −25% на 2 мес · стресс +3', result: 'Сезонный спад переждали: −25% к прибыли на 2 месяца.'),
+    ],
+  ));
+
+  // Задержка поставщика у интернет-магазина и сервиса ремонта.
+  final supplyBase = g.expectedMonthlyOf(supplyKinds, withBoost: false);
+  final supplyExtra = supplyBase * 0.4;
+  deck.add(GameEvent(
+    id: 'g_biz_supplier_delay',
+    title: 'Задержка поставщика',
+    text: 'Поставщик задержал партию товара и запчастей: без них продажи и заказы встанут. Можно ждать — прибыль направления (${fmtUsd(supplyBase)}/мес) упадёт на 50% на 1 мес, '
+        'или срочно закупить у другого поставщика за ${fmtUsd(supplyExtra)} наличными — простоя не будет.',
+    tone: EventTone.negative,
+    available: (g) => g.businessesOf(supplyKinds).isNotEmpty,
+    requires: 'Есть интернет-магазин или сервис ремонта',
+    concept: 'Перебои в поставках и запас прочности',
+    choices: [
+      if (g.cash + 1e-6 >= supplyExtra)
+        EventChoice('Срочно закупить у другого (${fmtUsd(supplyExtra)})', (g) {
+          g.payFromCash(supplyExtra, reason: 'срочная закупка у другого поставщика');
+          g.goodDecisions++;
+        }, hint: 'Стоимость ${fmtUsd(supplyExtra)} наличными · простоя нет · выгода против ожидания ${fmtUsd(supplyBase * 0.5 - supplyExtra)}', result: 'Закупка у другого поставщика: простой предотвращён.'),
+      EventChoice('Подождать поставку', (g) {
+        g.boostBusinesses(supplyKinds, -0.5, 1);
+        g.addStress(3, reason: 'простой бизнеса');
+      }, hint: 'Прибыль интернет-магазина и сервиса ремонта −50% на 1 мес · стресс +3', result: 'Ждём поставку: −50% к прибыли направления на месяц.'),
+    ],
+  ));
+
+  // Проверка бизнеса: Дисциплина ≥ 4.5 спасает от штрафа.
+  final inspectionBase = g.expectedMonthlyOf(BusinessKind.values.toSet(), withBoost: false);
+  final fine = inspectionBase * 0.3;
+  final disc = g.skills[Skill.discipline]!;
+  deck.add(GameEvent(
+    id: 'g_biz_inspection',
+    title: 'Проверка бизнеса',
+    text: 'Плановая проверка: инспектор нашёл недочёты в документах. Дисциплина ${disc.toStringAsFixed(1)} из 10: при ≥ 4.5 получится исправить всё на месте и без штрафа, '
+        'иначе — штраф ${fmtUsd(fine)} (0.3 месячной прибыли бизнесов) с оплатой наличными, с продажей активов или в рассрочку (+15%).',
+    tone: EventTone.negative,
+    available: (g) => g.businesses.isNotEmpty,
+    requires: 'Есть бизнес',
+    concept: 'Дисциплина, порядок в документах и проверки',
+    choices: disc >= 4.5
+        ? [
+            EventChoice('Навести порядок (Дисциплина ≥ 4.5)', (g) {
+              g.skills[Skill.discipline] = math.min(10, g.skills[Skill.discipline]! + 0.1);
+              g.goodDecisions++;
+            }, hint: 'Штрафа нет · Дисциплина +0.1', result: 'Документы в порядке: проверка прошла без штрафа.'),
+          ]
+        : _billChoices(
+            g,
+            payLabel: 'Оплатить штраф',
+            amount: fine,
+            reason: 'штраф по проверке бизнеса',
+            onPaid: (g2) => g2.addStress(2, reason: 'штраф инспекции'),
+          ),
+  ));
+
+  // Поломка оборудования: платный сервис или бесплатный «знакомый» с риском 40%.
+  final equipValue = g.businessesOf(equipmentKinds).fold(0.0, (a, b) => a + b.value);
+  final equipRepair = equipValue * 0.03;
+  deck.add(GameEvent(
+    id: 'g_biz_equipment',
+    title: 'Поломка оборудования',
+    text: 'В оборудовании бизнеса (вендинг, сервис ремонта, кофейня, фудтрак) случилась поломка: ремонт в сервисе — ${fmtUsd(equipRepair)} (3% стоимости оборудования). '
+        'Можно оплатить ремонт (наличные / продажа активов / рассрочка +15%) или попросить знакомого мастера починить бесплатно — но есть риск 40%, что ремонт не поможет '
+        'и прибыль направления просядет на 40% на 1 мес.',
+    tone: EventTone.negative,
+    available: (g) => g.businessesOf(equipmentKinds).isNotEmpty,
+    requires: 'Есть вендинг, сервис ремонта, кофейня или фудтрак',
+    concept: 'Износ оборудования и цена дешёвого ремонта',
+    choices: [
+      ..._billChoices(
+        g,
+        payLabel: 'Оплатить ремонт',
+        amount: equipRepair,
+        reason: 'ремонт оборудования бизнеса',
+        onPaid: (g2) => g2.addStress(3, reason: 'поломка оборудования'),
+      ),
+      EventChoice('Починить у знакомого бесплатно', (g) {
+        if (g.rng.nextDouble() >= 0.4) {
+          g.goodDecisions++;
+          g.log.add(GameLogEntry(g.month, 'Знакомый починил оборудование бесплатно — обошлось без простоя.', 'event'));
+        } else {
+          g.boostBusinesses(equipmentKinds, -0.4, 1);
+          g.addStress(4, reason: 'неудачный бесплатный ремонт');
+          g.badDecisions++;
+          g.log.add(GameLogEntry(g.month, 'Бесплатный ремонт не помог: оборудование простаивает, прибыль −40% на 1 мес.', 'event'));
+        }
+      }, hint: 'Бесплатно · 60% — повезло, 40% — прибыль оборудования −40% на 1 мес и стресс +4', result: 'Итог бесплатного ремонта (риск 40%: −40% к прибыли оборудования на месяц).'),
+    ],
   ));
 
   // --- Финансовая пирамида: обещание сверхдоходности; навык помогает распознать до вложения ---

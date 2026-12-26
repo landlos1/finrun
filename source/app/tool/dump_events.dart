@@ -27,7 +27,9 @@ void main() {
       g.stocks = 10000;
       g.gold = 5000;
       g.rentalValue = 20000;
-      g.businessValue = 12000;
+      for (final k in BusinessKind.values) {
+        g.addBusiness(k, 8000);
+      }
       g.carValue = 12000;
       g.skills[Skill.career] = 5.0;
       g.skills[Skill.network] = 5.0;
@@ -41,7 +43,7 @@ void main() {
   }
   final ids = seen.keys.toList()..sort();
   final b = StringBuffer();
-  b.writeln('# ФинБег — каталог событий и краткая спецификация (v0.5)');
+  b.writeln('# ФинБег — каталог событий и краткая спецификация (v0.6)');
   b.writeln();
   b.writeln('Сгенерировано из `app/lib/game/events.dart` командой `dart run tool/dump_events.dart` — не редактировать вручную.');
   b.writeln('Числа — из `data/balance.json` (секция `events`, ${Balance.eventCooldown}-розыгрышный кулдаун, '
@@ -62,6 +64,11 @@ void main() {
       'tier 4 — ${Balance.eventToneWeightPositive[3]}/${Balance.eventToneWeightNegative[3]}/${Balance.eventToneWeightChoice[3]}. '
       'Фактическая доля негатива ниже номинала из-за защитных правил серий.');
   b.writeln('- **Недоступные карточки** не добавляются в колоду: событие без подходящего объекта/актива/навыка не выпадает.');
+  b.writeln('- **Бизнесы (v0.6):** 7 видов (вендинг, интернет-магазин, сервис ремонта, фудтрак/киоск, арендные кладовые, кофейня по франшизе, цифровой продукт). '
+      'Прибыль в карточках и отчёте — **чистая, после операционных расходов и до личных налогов**; OPEX отдельной строкой в расходах месяца не начисляется. '
+      'Цена = месячный оклад × `business.priceMonths`; ожидаемая прибыль = стоимость × (`baseMonthlyPct` + `skillBonusPct` × навык) × этап запуска × буст. '
+      'Фактическая прибыль месяца = та же ставка ± `monthlySigmaPct` × z, в границах `minMonthlyPct…maxMonthlyPct`. '
+      'Бизнес-события проверяют владение видом (`businessesOf`) и меняют прибыль временным бустом (`boostBusinesses`) или разовым доходом (`creditOneOff`, kind `business`).');
   b.writeln();
   b.writeln('## Каталог (${ids.length} карточек)');
   b.writeln();
@@ -88,7 +95,7 @@ void main() {
   b.writeln();
   b.writeln('## Словарь понятий (для режима обучения)');
   b.writeln();
-  b.writeln('Инфляция · ликвидность · спред · франшиза · долговая нагрузка (DTI) · процентная ставка · подушка безопасности · диверсификация — '
+  b.writeln('Инфляция · ликвидность · спред · франшиза · долговая нагрузка (DTI) · аннуитет · процентная ставка · подушка безопасности · диверсификация — '
       'определения в игре: кнопка «СЛОВАРЬ» в дневнике и в диалогах (`ui/dialogs.dart`).');
   File('../docs/events.md').writeAsStringSync(b.toString());
   stdout.writeln('events: ${ids.length} карточек -> docs/events.md');

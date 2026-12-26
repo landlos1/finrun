@@ -16,7 +16,7 @@ GameState richState(Country c, {int seed = 7, bool expanded = true}) {
   g.stocks = 10000;
   g.gold = 5000;
   g.rentalValue = 20000;
-  g.businessValue = 12000;
+  g.addBusiness(BusinessKind.repair, 12000);
   g.carValue = 15000;
   g.ownsHome = false;
   g.skills[Skill.career] = 5.0;
@@ -104,6 +104,94 @@ void main() {
     // Чем выше сложность, тем больше доля негативных событий (0.30 → 0.40).
     expect(samples[4]![1], greaterThan(samples[1]![1] + 0.05), reason: 'tier 4 негативнее tier 1');
     expect(samples[4]![0], lessThan(samples[1]![0] - 0.03), reason: 'tier 4 позитива реже, чем tier 1');
+  });
+
+  test('симуляция v0.6: каталог бизнесов и аннуитетный кредит — инварианты и осмысленная статистика', () {
+    var games = 0;
+    var bought = 0;
+    var loansTaken = 0;
+    var bankrupt = 0;
+    var withBusiness = 0;
+    var maxBusinesses = 0;
+    final reasons = <String, int>{};
+
+    for (final c in kCountries) {
+      for (final expanded in [false, true]) {
+        for (var seed = 1; seed <= 3; seed++) {
+          final g = newGame(c, seed: seed, expanded: expanded);
+          var guard = 0;
+          var loanTriedMonth = -1;
+          while (!g.finished && guard < 8000) {
+            guard++;
+            final card = g.boardCard;
+            if (card != null) {
+              g.resolveBoardCard(0);
+            } else if (g.isTimeUp) {
+              g.finishTime();
+            } else if (g.actionsLeft > 0) {
+              // Политика: покупаем самый дешёвый доступный по наличным бизнес; если
+              // банк доступен и кредита ещё нет — пробуем занять недостающее раз в месяц.
+              final prices = {for (final k in BusinessKind.values) k: g.businessPriceOf(k)};
+              final affordable = prices.entries.where((e) => g.businessAvailable && e.value <= g.cash + 1e-6).toList();
+              if (affordable.isNotEmpty) {
+                affordable.sort((a, b) => a.value.compareTo(b.value));
+                final before = g.businesses.length;
+                g.buyBusiness(affordable.first.key);
+                if (g.businesses.length > before) bought++;
+                if (g.businesses.length == before) g.rollBoardDice();
+              } else if (g.bankAvailable && g.bankLoan <= 0.01 && g.maxLoanAmount > 1 && loanTriedMonth != g.month) {
+                loanTriedMonth = g.month;
+                final cheapest = prices.values.reduce(math.min);
+                final need = (cheapest - g.cash).clamp(1.0, g.maxLoanAmount).toDouble();
+                final beforeLoan = g.bankLoan;
+                if (g.takeLoan(need, termMonths: 12) && g.bankLoan > beforeLoan) {
+                  loansTaken++;
+                } else {
+                  g.rollBoardDice();
+                }
+              } else {
+                g.rollBoardDice();
+              }
+            } else {
+              g.rollBoardDice();
+            }
+            // Инварианты бизнесов и кредита на каждом шаге.
+            expect(g.cash, greaterThanOrEqualTo(-1e-9), reason: '${c.iso} seed=$seed expanded=$expanded: cash < 0');
+            expect(g.netWorth.isFinite, isTrue);
+            expect(g.businessValue, greaterThanOrEqualTo(-1e-6));
+            expect(g.bankLoan, greaterThanOrEqualTo(0));
+            expect(g.bankMonthsLeft, inInclusiveRange(0, 24));
+            if (g.bankLoan <= 0.01) {
+              expect(g.bankMonthsLeft, 0, reason: 'без долга не остаётся платежей');
+              expect(g.bankPayment, 0);
+            } else {
+              expect(g.bankMonthsLeft, greaterThan(0));
+              expect(g.bankPayment, greaterThan(0));
+              expect(g.bankPaymentMonthly, greaterThan(0));
+            }
+            for (final b in g.businesses) {
+              expect(b.monthsOwned, greaterThanOrEqualTo(0));
+              expect(b.boostMonths, greaterThanOrEqualTo(0));
+              expect(b.boostPct.abs(), lessThanOrEqualTo(1.0), reason: 'буст прибыли в разумных пределах');
+            }
+          }
+          expect(g.finished, isTrue, reason: '${c.iso} seed=$seed expanded=$expanded не завершилась');
+          games++;
+          if (g.bankrupt) bankrupt++;
+          if (g.businesses.isNotEmpty && !g.bankrupt) withBusiness++;
+          if (g.businesses.length > maxBusinesses) maxBusinesses = g.businesses.length;
+          reasons[g.finishReason] = (reasons[g.finishReason] ?? 0) + 1;
+        }
+      }
+    }
+
+    // ignore: avoid_print
+    print('СИМУЛЯЦИЯ v0.6: партий $games · куплено бизнесов $bought · кредитов взято $loansTaken · '
+        'банкротств $bankrupt · с бизнесом к финалу $withBusiness · максимум бизнесов $maxBusinesses · причины $reasons');
+    expect(games, 72);
+    expect(bought, greaterThan(0), reason: 'политика должна покупать бизнесы хотя бы в части партий');
+    expect(loansTaken, greaterThan(0), reason: 'банковский кредит должен выдаваться в странах с банком');
+    expect(maxBusinesses, greaterThanOrEqualTo(1));
   });
 
   test('симуляция: серия партий — все доходят до финала, тяжёлые события не идут подряд, статистика осмысленна', () {

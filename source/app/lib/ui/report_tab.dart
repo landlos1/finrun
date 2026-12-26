@@ -218,7 +218,7 @@ class ReportTab extends StatelessWidget {
             '${g.mortgageDebt > 0.01 ? ' · PTI ${(g.ptiNow * 100).round()}%' : ''}\n'
             'Рейтинг ${g.creditRating.round()}/100 · стресс ${g.stress.round()}/100 · просрочки: ${g.overdueMonths} подряд (всего месяцев ${g.arrearsMonthsTotal})\n'
             'Цель свободы: пассив ${fmtMoney(sym, g.passiveIncome)} против ${fmtMoney(sym, g.freedomTarget)}/мес '
-            '(расходы + проценты + страховки + подписки) и ${Balance.freedomStableMonths} мес. без просрочек подряд',
+            '(расходы + проценты + платёж по кредиту + страховки + подписки) и ${Balance.freedomStableMonths} мес. без просрочек подряд',
             style: kText(9.5, weight: FontWeight.w700, height: 1.4),
           ),
         ],
@@ -274,7 +274,7 @@ class ReportTab extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             'Сейчас: оклад ${fmtMoney(sym, g.monthlyIncome)} + пассив ${fmtMoney(sym, g.passiveIncome)} − расходы ${fmtMoney(sym, g.monthlyExpenses)}$addon '
-            '− проценты ${fmtMoney(sym, g.debtInterestMonthly)} = ${fmtSignedMoney(sym, g.monthlyNet)}/мес.',
+            '− проценты ${fmtMoney(sym, g.debtInterestMonthly)}${g.bankPaymentMonthly > 0.01 ? ' − кредит ${fmtMoney(sym, g.bankPaymentMonthly)}' : ''} = ${fmtSignedMoney(sym, g.monthlyNet)}/мес.',
             style: kText(9.5, weight: FontWeight.w700, color: const Color(0xFF6B5C3E), height: 1.4),
           ),
         ],

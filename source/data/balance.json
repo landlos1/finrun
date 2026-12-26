@@ -1,6 +1,6 @@
 {
   "meta": {
-    "version": "0.5",
+    "version": "0.6",
     "updatedAt": "2026-12-26",
     "note": "Единый источник констант «ФинБег». Правка здесь → node tools/gen-balance.mjs [--check] → app/lib/data/balance_data.dart + docs/balance.js. Движок и схема читают одни и те же числа. Секция expansion — механики v3 (режим «Расширенные финансы», классика по умолчанию); секция events — выбор событий, веса по сложности, кулдауны, доступность и поведенческие константы v0.5."
   },
@@ -13,22 +13,20 @@
     "rentShare": 0.4
   },
   "skills": {
-    "startLevel": 0.0,
-    "maxLevel": 10.0,
+    "startLevel": 0,
+    "maxLevel": 10,
     "startSkillPoints": 20,
     "startSkillStep": 0.5,
     "studyPriceBase": 0.15,
     "studyPricePerLevel": 0.005,
     "studyPriceMax": 0.2,
     "careerStudySalaryBonusPct": 1.5,
-    "careerAnnualGrowthPct": 8.0,
-    "negotiationBaseThreshold": 6.0,
+    "careerAnnualGrowthPct": 8,
+    "negotiationBaseThreshold": 6,
     "genderNegotiationPenalty": 1.5,
-    "businessYieldBasePct": 8.0,
-    "businessYieldPerInitiativePct": 1.2,
     "doodadResistThreshold": 5.5,
     "scamThreshold": 4.5,
-    "scamHardThreshold": 5.0
+    "scamHardThreshold": 5
   },
   "gender": {
     "femaleIncomeBase": 0.72,
@@ -40,39 +38,47 @@
     "maxDtiBase": 0.35,
     "maxDtiSkillShare": 0.35,
     "dtiRiskFree": 0.2,
-    "rateRiskMultPerDti": 2.0,
+    "rateRiskMultPerDti": 2,
     "skillRateDiscountMax": 0.5,
     "rateFloorMult": 0.6,
     "rateCapMult": 2.5,
     "highLoadThreshold": 0.35,
     "maxPti": 0.4,
     "mortgageDownPaymentShare": 0.2,
-    "bankruptcyDebtToIncome": 12.0,
+    "bankruptcyDebtToIncome": 12,
     "bankruptcyOverdueMonths": 2,
-    "loanAmountsMonths": [1, 3, 6]
+    "loanAmountsMonths": [
+      1,
+      3,
+      6
+    ],
+    "loanTermOptionsMonths": [
+      6,
+      12,
+      24
+    ],
+    "loanDefaultTermMonths": 12
   },
   "inflation": {
     "incomeIndexShare": 0.7,
     "incomeLagMonths": 2,
-    "expensesIndexShare": 1.0,
+    "expensesIndexShare": 1,
     "rentIndexShare": 0.8,
-    "worldInflationAnchorPct": 2.0
+    "worldInflationAnchorPct": 2
   },
   "assets": {
-    "stockDividendPct": 2.0,
-    "businessPriceExpensesMult": 4.0,
-    "businessOpexPct": 2.0,
-    "businessDemandSigma": 0.2,
-    "businessRiskPremiumPct": 18.0,
-    "rentalVacancyPct": 7.0,
-    "rentalRepairPct": 1.0,
+    "stockDividendPct": 2,
+    "stockUnitPricePct": 5,
+    "tradeStepShare": 0.05,
+    "rentalVacancyPct": 7,
+    "rentalRepairPct": 1,
     "homeOwnershipCostPct": 1.2,
-    "saleSpreadStocksPct": 5.0,
-    "saleSpreadGoldPct": 3.0,
-    "saleSpreadRentalPct": 10.0,
-    "saleSpreadBusinessPct": 15.0,
-    "depositWithdrawPenaltyPct": 1.0,
-    "depositBonusCapPct": 4.0,
+    "saleSpreadStocksPct": 5,
+    "saleSpreadGoldPct": 3,
+    "saleSpreadRentalPct": 10,
+    "saleSpreadBusinessPct": 15,
+    "depositWithdrawPenaltyPct": 1,
+    "depositBonusCapPct": 4,
     "charityShareIncome": 0.15,
     "charityCooldownMonths": 6,
     "charityCharisma": 0.1,
@@ -80,23 +86,27 @@
     "negotiationCooldownMonths": 12
   },
   "stress": {
-    "start": 20.0,
-    "max": 100.0,
-    "burnoutThreshold": 70.0,
+    "start": 20,
+    "max": 100,
+    "burnoutThreshold": 70,
     "burnoutMonths": 2,
-    "burnoutIncomeDropPct": 20.0,
+    "burnoutIncomeDropPct": 20,
     "monthlyBase": 2.5,
     "monthlyPerResilience": 0.2,
     "eventReductionPerResilience": 0.04,
     "eventReductionCap": 0.6,
-    "burnoutRecoveryStress": 40.0
+    "burnoutRecoveryStress": 40
   },
   "tax": {
-    "brackets": [1.25, 2.0, 3.0],
-    "stepPp": 5.0,
-    "capPct": 60.0,
-    "passiveTaxRateShare": 1.0,
-    "capitalGainsTaxRateShare": 1.0
+    "brackets": [
+      1.25,
+      2,
+      3
+    ],
+    "stepPp": 5,
+    "capPct": 60,
+    "passiveTaxRateShare": 1,
+    "capitalGainsTaxRateShare": 1
   },
   "score": {
     "weights": {
@@ -107,42 +117,141 @@
       "time": 0.05,
       "decisions": 0.15
     },
-    "capitalScaleAnnualIncomes": 12.0,
-    "cushionTargetMonths": 6.0,
+    "capitalScaleAnnualIncomes": 12,
+    "cushionTargetMonths": 6,
     "savingsRateTarget": 0.3,
-    "idleCashPillows": 3.0,
+    "idleCashPillows": 3,
     "bankruptCap": 20,
     "freedomFloor": 85
+  },
+  "business": {
+    "priceMonths": [
+      0.8,
+      1.4,
+      2,
+      2.4,
+      2.6,
+      4.6,
+      1.6
+    ],
+    "baseMonthlyPct": [
+      6.5,
+      6,
+      6.5,
+      7.5,
+      5.8,
+      6,
+      8
+    ],
+    "monthlySigmaPct": [
+      0.8,
+      3.2,
+      2,
+      3,
+      0.8,
+      1.8,
+      5
+    ],
+    "minMonthlyPct": [
+      4.5,
+      -4,
+      -1,
+      -2,
+      3.5,
+      -2.5,
+      -5
+    ],
+    "maxMonthlyPct": [
+      8.5,
+      11.5,
+      10.5,
+      12,
+      6.8,
+      10.5,
+      18
+    ],
+    "skillBonusPct": [
+      0.15,
+      0.22,
+      0.25,
+      0.2,
+      0.12,
+      0.18,
+      0.28
+    ],
+    "skillIndex": [
+      1,
+      3,
+      3,
+      5,
+      2,
+      5,
+      3
+    ],
+    "rampMonths": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2
+    ],
+    "rampFactor": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0.35
+    ]
   },
   "events": {
     "cooldown": 6,
     "heavyCooldown": 1,
     "negativeRunLimit": 2,
     "toneWeights": [
-      { "positive": 0.36, "negative": 0.30, "choice": 0.34 },
-      { "positive": 0.34, "negative": 0.33, "choice": 0.33 },
-      { "positive": 0.30, "negative": 0.38, "choice": 0.32 },
-      { "positive": 0.27, "negative": 0.46, "choice": 0.27 }
+      {
+        "positive": 0.36,
+        "negative": 0.3,
+        "choice": 0.34
+      },
+      {
+        "positive": 0.34,
+        "negative": 0.33,
+        "choice": 0.33
+      },
+      {
+        "positive": 0.3,
+        "negative": 0.38,
+        "choice": 0.32
+      },
+      {
+        "positive": 0.27,
+        "negative": 0.46,
+        "choice": 0.27
+      }
     ],
     "scamLossShare": 0.15,
     "friendLoanShare": 0.1,
     "friendReturnNetwork": 4.5,
-    "carPriceIncomeMult": 2.0,
-    "carOwnershipCostPct": 4.0,
+    "carPriceIncomeMult": 2,
+    "carOwnershipCostPct": 4,
     "carAccidentIncomeShare": 0.6,
     "depositPromoBonusPct": 1.5,
     "depositPromoMonths": 3,
     "depositFeeShare": 0.01,
-    "payCutPct": 15.0,
+    "payCutPct": 15,
     "payCutMonths": 2,
-    "payCutKeepCareer": 5.0,
+    "payCutKeepCareer": 5,
     "jobBonusBaseShare": 0.15,
     "jobBonusPerCareer": 0.02,
-    "jobBonusMinCareer": 2.0,
+    "jobBonusMinCareer": 2,
     "pyramidInvestIncomeShare": 0.3,
-    "pyramidRecognizeLiteracy": 6.0,
-    "stockDropMinPct": 6.0,
-    "stockDropMaxPct": 16.0
+    "pyramidRecognizeLiteracy": 6,
+    "stockDropMinPct": 6,
+    "stockDropMaxPct": 16
   },
   "expansion": {
     "rulesetVersion": 3,
@@ -155,20 +264,20 @@
     "rateRatingCenter": 55,
     "rateRatingDivisor": 200,
     "cardLimitBaseShare": 0.25,
-    "cardLimitRatingShare": 1.0,
-    "cardAprPct": 32.0,
+    "cardLimitRatingShare": 1,
+    "cardAprPct": 32,
     "cardMinPaymentShare": 0.05,
-    "mfiAprPct": 240.0,
+    "mfiAprPct": 240,
     "mfiMaxIncomeShare": 0.25,
-    "insurancePremiumPct": 1.0,
+    "insurancePremiumPct": 1,
     "insuranceDeductibleShare": 0.05,
-    "insuranceLimitIncomeMult": 1.0,
+    "insuranceLimitIncomeMult": 1,
     "autoReserveShare": 0.1,
     "autoInvestShare": 0.05,
-    "subscriptionPct": 2.0,
+    "subscriptionPct": 2,
     "restCostShare": 0.2,
-    "restStressRelief": 30.0,
-    "arrearsStress": 12.0,
+    "restStressRelief": 30,
+    "arrearsStress": 12,
     "stashStepShare": 0.1,
     "cardDrawShare": 0.15,
     "mfiDrawShare": 0.15,

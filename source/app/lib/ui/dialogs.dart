@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../data/balance_data.dart';
 import '../game/engine.dart';
+import 'amount_picker.dart';
 import 'theme.dart';
 
 ShapeBorder _paperShape() => RoundedRectangleBorder(
@@ -9,7 +12,18 @@ ShapeBorder _paperShape() => RoundedRectangleBorder(
       side: const BorderSide(color: InkColors.ink, width: 3),
     );
 
-// ---------- Кредит в банке ----------
+Widget _notice(String text, {bool danger = false}) => HardBox(
+      color: danger ? const Color(0xFFF7D9D2) : InkColors.cream,
+      radius: 8,
+      border: 2.5,
+      borderColor: danger ? InkColors.red2 : InkColors.ink,
+      padding: const EdgeInsets.all(8),
+      child: Text(text, style: kText(10, weight: FontWeight.w800, color: danger ? InkColors.red2 : InkColors.ink, height: 1.35)),
+    );
+
+// =====================================================================
+// Кредит в банке: ползунок суммы, − / +, срок, платёж, переплата, DTI
+// =====================================================================
 
 Future<void> showLoanDialog(BuildContext context, GameState g) {
   return showDialog<void>(context: context, builder: (_) => _LoanDialog(g: g));
@@ -25,12 +39,47 @@ class _LoanDialog extends StatefulWidget {
 
 class _LoanDialogState extends State<_LoanDialog> {
   String? _message;
+  int _steps = 0;
+  int _termIdx = 0;
+  late double _step;
+  late int _maxSteps;
+
+  @override
+  void initState() {
+    super.initState();
+    final g = widget.g;
+    _step = math.max(1.0, (g.monthlyIncome * 0.25).roundToDouble());
+    final maxAmount = g.bankLoan > 0.01 || !g.bankAvailable ? 0.0 : g.maxLoanAmount;
+    _maxSteps = math.max(0, (maxAmount / _step).floor());
+    if (_maxSteps > 0) {
+      final want = (g.monthlyIncome * 2 / _step).round();
+      _steps = want.clamp(1, _maxSteps);
+    }
+    final opts = Balance.loanTermOptionsMonths;
+    final di = opts.indexOf(Balance.loanDefaultTermMonths);
+    _termIdx = di >= 0 ? di : 0;
+  }
 
   @override
   Widget build(BuildContext context) {
     final g = widget.g;
     final sym = g.c.symbol;
-    final labels = ['1 ОКЛАД', '3 ОКЛАДА', '6 ОКЛАДОВ'];
+    final opts = Balance.loanTermOptionsMonths;
+    final term = opts[_termIdx];
+    final amount = _steps * _step;
+    final offer = g.evaluateLoan(amount, termMonths: term);
+    final reasons = <String>[];
+    if (g.bankLoan > 0.01) {
+      reasons.add('У вас уже есть действующий кредит банка: остаток ${fmtMoney(sym, g.bankLoan)}, платёж ${fmtMoney(sym, g.bankPayment)}/мес, осталось ${g.bankMonthsLeft} мес. Новый кредит — после погашения.');
+    } else if (!g.bankAvailable) {
+      reasons.add('В этой стране банковский кредит недоступен.');
+    } else if (_maxSteps < 1) {
+      reasons.add('Лимит DTI ${(g.maxDti * 100).round()}% не позволяет взять кредит: нагрузка уже ${(g.dtiNow * 100).round()}%. Помогут связи и харизма или погашение долга.');
+    }
+    if (reasons.isEmpty && !offer.approved) reasons.add(offer.reason);
+    if (reasons.isEmpty && g.actionsLeft <= 0) reasons.add('Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.');
+    final canTake = reasons.isEmpty;
+
     return AlertDialog(
       backgroundColor: InkColors.paper,
       surfaceTintColor: Colors.transparent,
@@ -58,36 +107,540 @@ class _LoanDialogState extends State<_LoanDialog> {
                 shadow: kShadowSm,
                 padding: const EdgeInsets.all(9),
                 child: Text(
-                  'DTI сейчас: ${(g.dtiNow * 100).round()}% (${g.expanded ? 'потреб. долг + банк + карта/МФО/счета' : 'потреб. долг + банк'} к годовому доходу). '
-                  'Лимит банка: ${(g.maxDti * 100).round()}% (связи ${g.skills[Skill.network]!.toStringAsFixed(1)} + харизма ${g.skills[Skill.charisma]!.toStringAsFixed(1)} из 10). '
-                  'Ипотека отдельно: PTI ≤ ${(g.maxPti * 100).round()}%.'
-                  '${g.expanded ? ' Рейтинг ${g.creditRating.round()}/100 → ставка ×${g.ratingRateFactor.toStringAsFixed(2)}.' : ''}',
+                  'DTI сейчас: ${(g.dtiNow * 100).round()}% из ${(g.maxDti * 100).round()}% · лимит суммы ${fmtMoney(sym, g.maxLoanAmount)}. '
+                  'Кредит — не доход: платёж по графику списывается каждый месяц; при нехватке наличных — просрочка.${g.expanded ? ' Рейтинг ${g.creditRating.round()}/100 → ставка ×${g.ratingRateFactor.toStringAsFixed(2)}.' : ''}',
                   style: kText(10, weight: FontWeight.w700, height: 1.4),
                 ),
               ),
-              const SizedBox(height: 8),
-              for (var i = 0; i < labels.length; i++) _offerRow(g, sym, g.monthlyIncome * Balance.loanAmountsMonths[i], labels[i]),
-              if (g.actionsLeft <= 0) ...[
-                const SizedBox(height: 2),
-                Text('Действия в этом месяце закончились — брось кубик, чтобы получить новые.',
-                    style: kText(10, weight: FontWeight.w800, color: InkColors.red2, height: 1.3)),
+              const SizedBox(height: 10),
+              if (g.bankLoan > 0.01 || !g.bankAvailable || _maxSteps < 1)
+                _notice(reasons.join(' '), danger: false)
+              else ...[
+                Text('СУММА КРЕДИТА', style: rText(10, ls: 1.4)),
+                const SizedBox(height: 4),
+                AmountPicker(
+                  value: _steps,
+                  steps: _maxSteps,
+                  minusKey: 'loan_minus',
+                  plusKey: 'loan_plus',
+                  onChanged: (v) => setState(() {
+                    _steps = v;
+                    _message = null;
+                  }),
+                  label: (v) => '+${fmtMoney(sym, v * _step)}',
+                  minHint: 'шаг ${fmtMoney(sym, _step)}',
+                  maxHint: 'максимум ${fmtMoney(sym, _maxSteps * _step)}',
+                  enabled: g.actionsLeft > 0,
+                ),
+                const SizedBox(height: 8),
+                Text('СРОК', style: rText(10, ls: 1.4)),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    for (var i = 0; i < opts.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 6),
+                      Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => setState(() {
+                            _termIdx = i;
+                            _message = null;
+                          }),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: _termIdx == i ? InkColors.ink : InkColors.cream,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: InkColors.ink, width: 2.5),
+                              boxShadow: _termIdx == i ? kShadowSm : null,
+                            ),
+                            child: Text(
+                              '${opts[i]} мес.',
+                              style: rText(11, color: _termIdx == i ? InkColors.gold : InkColors.ink, ls: 0.4),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 10),
+                HardBox(
+                  color: InkColors.cream,
+                  radius: 10,
+                  border: 2.5,
+                  shadow: kShadowSm,
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 5),
+                  child: Column(
+                    children: [
+                      DealRow('Сумма кредита', fmtMoney(sym, amount)),
+                      DealRow('Ставка', '${offer.rate.toStringAsFixed(1)}% годовых'),
+                      DealRow('Срок', '$term мес. (${(term / 12).toStringAsFixed(1)} г.)'),
+                      DealRow('Платёж в месяц', fmtMoney(sym, offer.monthlyPayment), bold: true, color: InkColors.red2),
+                      DealRow('Всего выплат', fmtMoney(sym, offer.totalPaid)),
+                      DealRow('Переплата', fmtMoney(sym, offer.overpayment)),
+                      const DashedLine(),
+                      DealRow('Наличные после получения', fmtMoney(sym, g.cash + amount), color: InkColors.green),
+                      DealRow('DTI после кредита', '${(offer.dtiAfter * 100).round()}% из ${(offer.maxDti * 100).round()}%'),
+                      DealRow('Платёж / доход', '${(offer.paymentToIncome * 100).round()}%'),
+                    ],
+                  ),
+                ),
+                if (offer.approved && offer.paymentToIncome > 0.35) ...[
+                  const SizedBox(height: 8),
+                  _notice(
+                    'Внимание: платёж займёт ${(offer.paymentToIncome * 100).round()}% дохода (выше 35%). '
+                    'Любой сбой дохода приведёт к просрочке — уменьшите сумму или увеличьте срок.',
+                    danger: true,
+                  ),
+                ],
+                if (!offer.approved) ...[
+                  const SizedBox(height: 8),
+                  _notice(offer.reason, danger: true),
+                ],
+                if (g.actionsLeft <= 0) ...[
+                  const SizedBox(height: 8),
+                  _notice('Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.', danger: true),
+                ],
+                const SizedBox(height: 6),
+                Text(
+                  'Проценты начисляются на остаток долга; платёж сначала гасит проценты, затем основной долг. '
+                  'Досрочное погашение уменьшает остаток и пересчитывает платёж.',
+                  style: kText(9, weight: FontWeight.w700, height: 1.35, color: InkColors.ink.withValues(alpha: 0.65)),
+                ),
               ],
               if (_message != null) ...[
                 const SizedBox(height: 8),
+                _notice(_message!, danger: true),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('ЗАКРЫТЬ', style: kText(11, color: InkColors.red2, weight: FontWeight.w900, ls: 1.2)),
+        ),
+        if (g.bankLoan <= 0.01 && g.bankAvailable && _maxSteps >= 1)
+          HardButton(
+            label: 'ВЗЯТЬ ${fmtMoney(sym, amount)}',
+            fontSize: 12,
+            letterSpacing: 0.8,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            onPressed: canTake
+                ? () {
+                    final ok = g.takeLoan(amount, termMonths: term);
+                    if (ok) {
+                      Navigator.of(context).pop();
+                    } else {
+                      setState(() => _message = g.log.isNotEmpty ? g.log.last.text : 'Банк отказал.');
+                    }
+                  }
+                : null,
+          ),
+      ],
+    );
+  }
+}
+
+// =====================================================================
+// Акции: количество, цена за акцию, сумма, остаток, портфель
+// =====================================================================
+
+Future<void> showStockDialog(BuildContext context, GameState g, {required bool buy}) {
+  return showDialog<void>(context: context, builder: (_) => _StockDialog(g: g, buy: buy));
+}
+
+class _StockDialog extends StatefulWidget {
+  final GameState g;
+  final bool buy;
+  const _StockDialog({required this.g, required this.buy});
+
+  @override
+  State<_StockDialog> createState() => _StockDialogState();
+}
+
+class _StockDialogState extends State<_StockDialog> {
+  int _steps = 0;
+  int _maxSteps = 0;
+  late double _price;
+  String? _message;
+
+  bool get _isBuy => widget.buy;
+
+  @override
+  void initState() {
+    super.initState();
+    final g = widget.g;
+    _price = g.stockUnitPrice;
+    if (_isBuy) {
+      _maxSteps = math.min(200, (g.cash / _price).floor());
+      _steps = math.min(_maxSteps, 5);
+    } else {
+      _maxSteps = g.stocks <= 0.01 ? 0 : math.max(1, (g.stocks / _price).ceil());
+      _steps = _maxSteps;
+    }
+  }
+
+  double _amountFor(int steps) => _isBuy ? steps * _price : math.min(widget.g.stocks, steps * _price);
+
+  @override
+  Widget build(BuildContext context) {
+    final g = widget.g;
+    final sym = g.c.symbol;
+    final amount = _amountFor(_steps);
+    final spread = Balance.saleSpreadStocksPct / 100;
+    final saleNow = amount * (1 - spread);
+    final canConfirm = _steps > 0 && g.actionsLeft > 0 && (_isBuy ? g.cash + 1e-6 >= amount : g.stocks + 1e-6 >= amount);
+    final reasons = <String>[];
+    if (_maxSteps < 1) {
+      reasons.add(_isBuy
+          ? 'Недостаточно наличных на одну акцию (${fmtMoney(sym, _price)}). Доступно ${fmtMoney(sym, g.cash)}.'
+          : 'В портфеле нет акций для продажи.');
+    }
+    if (g.actionsLeft <= 0) reasons.add('Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.');
+
+    return AlertDialog(
+      backgroundColor: InkColors.paper,
+      surfaceTintColor: Colors.transparent,
+      shape: _paperShape(),
+      titlePadding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      title: Row(
+        children: [
+          Expanded(child: Text(_isBuy ? 'КУПИТЬ АКЦИИ' : 'ПРОДАТЬ АКЦИИ', style: rText(19, ls: 1.0))),
+          PillTag('ДЕЙСТВИЯ ${g.actionsLeft}/${Balance.actionsPerMonth}', bg: g.actionsLeft > 0 ? InkColors.gold : InkColors.paper3),
+        ],
+      ),
+      content: SizedBox(
+        width: 340,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_maxSteps < 1)
+                _notice(reasons.first)
+              else ...[
+                Text('КОЛИЧЕСТВО АКЦИЙ', style: rText(10, ls: 1.4)),
+                const SizedBox(height: 4),
+                AmountPicker(
+                  value: _steps,
+                  steps: _maxSteps,
+                  minusKey: 'stock_minus',
+                  plusKey: 'stock_plus',
+                  onChanged: (v) => setState(() {
+                    _steps = v;
+                    _message = null;
+                  }),
+                  label: (v) => '$v шт · ${fmtMoney(sym, _amountFor(v))}',
+                  minHint: 'цена за акцию ${fmtMoney(sym, _price)}',
+                  maxHint: _isBuy ? 'максимум $_maxSteps шт' : 'в портфеле ${fmtMoney(sym, g.stocks)}',
+                  enabled: g.actionsLeft > 0,
+                ),
+                const SizedBox(height: 8),
                 HardBox(
-                  color: const Color(0xFFF7D9D2),
-                  radius: 8,
+                  color: InkColors.cream,
+                  radius: 10,
                   border: 2.5,
-                  borderColor: InkColors.red2,
-                  padding: const EdgeInsets.all(8),
-                  child: Text(_message!, style: kText(10, weight: FontWeight.w800, color: InkColors.red2, height: 1.3)),
+                  shadow: kShadowSm,
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 5),
+                  child: Column(
+                    children: [
+                      DealRow('Цена одной акции', fmtMoney(sym, _price)),
+                      DealRow('Количество', '$_steps шт'),
+                      DealRow(_isBuy ? 'Сумма покупки' : 'Сумма продажи', fmtMoney(sym, amount), bold: true),
+                      DealRow('Комиссия за покупку', '0 (спред только при продаже)'),
+                      const DashedLine(),
+                      if (_isBuy) ...[
+                        DealRow('Наличные после покупки', fmtMoney(sym, g.cash - amount), color: InkColors.green),
+                        DealRow('Портфель после сделки', fmtMoney(sym, g.stocks + amount)),
+                        DealRow('Если продать сразу', '${fmtMoney(sym, saleNow)} (спред ${(spread * 100).round()}%)'),
+                      ] else ...[
+                        DealRow('На счёт после продажи', fmtMoney(sym, g.cash + saleNow), color: InkColors.green),
+                        DealRow('Спред ${(spread * 100).round()}%', '−${fmtMoney(sym, amount * spread)}'),
+                        DealRow('Остаток портфеля', fmtMoney(sym, g.stocks - amount)),
+                      ],
+                    ],
+                  ),
+                ),
+                if (g.actionsLeft <= 0) ...[
+                  const SizedBox(height: 8),
+                  _notice('Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.', danger: true),
+                ],
+                const SizedBox(height: 6),
+                Text(
+                  'Спред ${(spread * 100).round()}% применяется один раз при продаже; дивиденды начисляются на стоимость портфеля (${Balance.stockDividendPct.round()}% годовых).',
+                  style: kText(9, weight: FontWeight.w700, height: 1.35, color: InkColors.ink.withValues(alpha: 0.65)),
                 ),
               ],
-              const SizedBox(height: 4),
-              Text(
-                'Кредит — не доход: проценты списываются каждый месяц, долг учитывается в DTI; взятие кредита тратит 1 действие.',
-                style: kText(9, weight: FontWeight.w700, height: 1.35, color: InkColors.ink.withValues(alpha: 0.65)),
+              if (_message != null) ...[
+                const SizedBox(height: 8),
+                _notice(_message!, danger: true),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('ЗАКРЫТЬ', style: kText(11, color: InkColors.red2, weight: FontWeight.w900, ls: 1.2)),
+        ),
+        if (_maxSteps >= 1)
+          HardButton(
+            label: _isBuy ? 'КУПИТЬ ЗА ${fmtMoney(sym, amount)}' : 'ПРОДАТЬ ЗА ${fmtMoney(sym, saleNow)}',
+            fontSize: 12,
+            letterSpacing: 0.6,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            onPressed: canConfirm
+                ? () {
+                    if (_isBuy) {
+                      g.buyStocks(amount);
+                    } else {
+                      g.sellStocks(amount);
+                    }
+                    Navigator.of(context).pop();
+                  }
+                : null,
+          ),
+      ],
+    );
+  }
+}
+
+// =====================================================================
+// Золото / валюта: сумма, − / +, оценка продажи со спредом
+// =====================================================================
+
+Future<void> showGoldDialog(BuildContext context, GameState g, {required bool buy}) {
+  return showDialog<void>(context: context, builder: (_) => _GoldDialog(g: g, buy: buy));
+}
+
+class _GoldDialog extends StatefulWidget {
+  final GameState g;
+  final bool buy;
+  const _GoldDialog({required this.g, required this.buy});
+
+  @override
+  State<_GoldDialog> createState() => _GoldDialogState();
+}
+
+class _GoldDialogState extends State<_GoldDialog> {
+  int _steps = 0;
+  int _maxSteps = 0;
+  late double _step;
+  String? _message;
+
+  bool get _isBuy => widget.buy;
+
+  @override
+  void initState() {
+    super.initState();
+    final g = widget.g;
+    _step = g.tradeStep;
+    if (_isBuy) {
+      _maxSteps = math.min(400, (g.cash / _step).floor());
+      _steps = math.min(_maxSteps, 2);
+    } else {
+      _maxSteps = g.gold <= 0.01 ? 0 : math.max(1, math.min(400, (g.gold / _step).ceil()));
+      _steps = _maxSteps;
+    }
+  }
+
+  double _amountFor(int steps) => _isBuy ? steps * _step : math.min(widget.g.gold, steps * _step);
+
+  @override
+  Widget build(BuildContext context) {
+    final g = widget.g;
+    final sym = g.c.symbol;
+    final amount = _amountFor(_steps);
+    final spread = Balance.saleSpreadGoldPct / 100;
+    final saleNow = amount * (1 - spread);
+    final canConfirm = _steps > 0 &&
+        g.actionsLeft > 0 &&
+        amount > 0.01 &&
+        (_isBuy ? g.cash + 1e-6 >= amount : g.gold + 1e-6 >= amount);
+
+    return AlertDialog(
+      backgroundColor: InkColors.paper,
+      surfaceTintColor: Colors.transparent,
+      shape: _paperShape(),
+      titlePadding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      title: Row(
+        children: [
+          Expanded(child: Text(_isBuy ? 'КУПИТЬ ЗОЛОТО/ВАЛЮТУ' : 'ПРОДАТЬ ЗОЛОТО/ВАЛЮТУ', style: rText(17, ls: 0.8))),
+          PillTag('ДЕЙСТВИЯ ${g.actionsLeft}/${Balance.actionsPerMonth}', bg: g.actionsLeft > 0 ? InkColors.gold : InkColors.paper3),
+        ],
+      ),
+      content: SizedBox(
+        width: 340,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_maxSteps < 1)
+                _notice(_isBuy
+                    ? 'Недостаточно наличных: минимум ${fmtMoney(sym, _step)}.'
+                    : 'Золота и валюты нет — продавать нечего.')
+              else ...[
+                Text(_isBuy ? 'СУММА ПОКУПКИ' : 'СУММА ПРОДАЖИ', style: rText(10, ls: 1.4)),
+                const SizedBox(height: 4),
+                AmountPicker(
+                  value: _steps,
+                  steps: _maxSteps,
+                  minusKey: 'gold_minus',
+                  plusKey: 'gold_plus',
+                  onChanged: (v) => setState(() {
+                    _steps = v;
+                    _message = null;
+                  }),
+                  label: (v) => fmtMoney(sym, _amountFor(v)),
+                  minHint: 'шаг ${fmtMoney(sym, _step)}',
+                  maxHint: _isBuy ? 'в наличии ${fmtMoney(sym, g.cash)}' : 'в золоте ${fmtMoney(sym, g.gold)}',
+                  enabled: g.actionsLeft > 0,
+                ),
+                const SizedBox(height: 8),
+                HardBox(
+                  color: InkColors.cream,
+                  radius: 10,
+                  border: 2.5,
+                  shadow: kShadowSm,
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 5),
+                  child: Column(
+                    children: [
+                      DealRow(_isBuy ? 'Сумма покупки' : 'Сумма продажи', fmtMoney(sym, amount), bold: true),
+                      DealRow('Комиссия за покупку', '0 (спред только при продаже)'),
+                      const DashedLine(),
+                      if (_isBuy) ...[
+                        DealRow('Наличные после покупки', fmtMoney(sym, g.cash - amount), color: InkColors.green),
+                        DealRow('Золото/валюта после сделки', fmtMoney(sym, g.gold + amount)),
+                        DealRow('Если продать сразу', '${fmtMoney(sym, saleNow)} (спред ${(spread * 100).round()}%)'),
+                      ] else ...[
+                        DealRow('Спред ${(spread * 100).round()}%', '−${fmtMoney(sym, amount * spread)}'),
+                        DealRow('На счёт после продажи', fmtMoney(sym, g.cash + saleNow), color: InkColors.green),
+                        DealRow('Остаток золота/валюты', fmtMoney(sym, g.gold - amount)),
+                      ],
+                    ],
+                  ),
+                ),
+                if (g.actionsLeft <= 0) ...[
+                  const SizedBox(height: 8),
+                  _notice('Действия в этом месяце закончились — бросьте кубик, чтобы получить новые.', danger: true),
+                ],
+                const SizedBox(height: 6),
+                Text(
+                  'Золото/валюта защищают от девальвации: курс следует FX-индексу ×${g.fxIndex.toStringAsFixed(2)}. Спред ${(spread * 100).round()}% — один раз при продаже.',
+                  style: kText(9, weight: FontWeight.w700, height: 1.35, color: InkColors.ink.withValues(alpha: 0.65)),
+                ),
+              ],
+              if (_message != null) ...[
+                const SizedBox(height: 8),
+                _notice(_message!, danger: true),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('ЗАКРЫТЬ', style: kText(11, color: InkColors.red2, weight: FontWeight.w900, ls: 1.2)),
+        ),
+        if (_maxSteps >= 1)
+          HardButton(
+            label: _isBuy ? 'КУПИТЬ ЗА ${fmtMoney(sym, amount)}' : 'ПРОДАТЬ ЗА ${fmtMoney(sym, saleNow)}',
+            fontSize: 12,
+            letterSpacing: 0.6,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            onPressed: canConfirm
+                ? () {
+                    if (_isBuy) {
+                      g.buyGold(amount);
+                    } else {
+                      g.sellGold(amount);
+                    }
+                    Navigator.of(context).pop();
+                  }
+                : null,
+          ),
+      ],
+    );
+  }
+}
+
+// =====================================================================
+// Каталог бизнесов: 7 видов с ценой, прибылью, риском и навыком
+// =====================================================================
+
+Future<void> showBusinessCatalogDialog(BuildContext context, GameState g) {
+  return showDialog<void>(context: context, builder: (_) => _BusinessCatalogDialog(g: g));
+}
+
+class _BusinessCatalogDialog extends StatefulWidget {
+  final GameState g;
+  const _BusinessCatalogDialog({required this.g});
+
+  @override
+  State<_BusinessCatalogDialog> createState() => _BusinessCatalogDialogState();
+}
+
+class _BusinessCatalogDialogState extends State<_BusinessCatalogDialog> {
+  String? _message;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = widget.g;
+    final sym = g.c.symbol;
+    return AlertDialog(
+      backgroundColor: InkColors.paper,
+      surfaceTintColor: Colors.transparent,
+      shape: _paperShape(),
+      titlePadding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      title: Row(
+        children: [
+          Expanded(child: Text('БИЗНЕСЫ', style: rText(20, ls: 1.2))),
+          PillTag('ДЕЙСТВИЯ ${g.actionsLeft}/${Balance.actionsPerMonth}', bg: g.actionsLeft > 0 ? InkColors.gold : InkColors.paper3),
+        ],
+      ),
+      content: SizedBox(
+        width: 350,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              HardBox(
+                color: InkColors.cream,
+                radius: 10,
+                border: 2.5,
+                shadow: kShadowSm,
+                padding: const EdgeInsets.all(9),
+                child: Text(
+                  'Прибыль показана чистой — после операционных расходов, до личных налогов. '
+                  'Наличные: ${fmtMoney(sym, g.cash)} · пассив бизнесов ≈ ${fmtMoney(sym, g.businessMonthlyExpected)}/мес. '
+                  'Каждый бизнес требует 1 действие и полной оплаты наличными.',
+                  style: kText(9.5, weight: FontWeight.w700, height: 1.4),
+                ),
               ),
+              if (!g.businessAvailable) ...[
+                const SizedBox(height: 8),
+                _notice('В этой стране частный бизнес недоступен.'),
+              ],
+              const SizedBox(height: 8),
+              for (final kind in BusinessKind.values) _card(kind, sym),
+              if (_message != null) ...[
+                const SizedBox(height: 4),
+                _notice(_message!, danger: true),
+              ],
             ],
           ),
         ),
@@ -101,53 +654,80 @@ class _LoanDialogState extends State<_LoanDialog> {
     );
   }
 
-  Widget _offerRow(GameState g, String sym, double amount, String label) {
-    final offer = g.evaluateLoan(amount);
-    final canTake = offer.approved && g.actionsLeft > 0;
-    final sub = offer.approved
-        ? 'DTI ${(offer.dtiAfter * 100).round()}% из ${(offer.maxDti * 100).round()}% · ставка ${offer.rate.toStringAsFixed(1)}%${offer.dtiAfter > Balance.highLoadThreshold ? ' (повышена)' : ''}'
-        : 'Отказ: ${offer.reason}';
+  Widget _card(BusinessKind kind, String sym) {
+    final g = widget.g;
+    final price = g.businessPriceOf(kind);
+    final rate = g.businessBaseRatePct(kind);
+    final range = g.businessMonthlyRange(kind, price);
+    final expected = price * rate / 100 * Balance.businessRampFactor[kind.index];
+    final owned = g.businesses.where((b) => b.kind == kind).length;
+    final canBuy = g.businessAvailable && g.cash + 1e-6 >= price && g.actionsLeft > 0;
+    final skill = kind.skill;
+    final ramp = Balance.businessRampMonths[kind.index];
+    final sub = [
+      'риск ${kind.riskLabel} · навык «${skill.ruName}» +${Balance.businessSkillBonusPct[kind.index]} п.п./мес за 1.0',
+      if (ramp > 0) 'запуск: первые $ramp мес. только ${(Balance.businessRampFactor[kind.index] * 100).round()}% прибыли',
+    ].join(' · ');
     return Padding(
-      padding: const EdgeInsets.only(bottom: 7),
+      padding: const EdgeInsets.only(bottom: 8),
       child: HardBox(
-        color: InkColors.cream,
+        color: canBuy ? InkColors.cream : InkColors.offBg,
         radius: 10,
         border: 2.5,
-        shadow: kShadowSm,
-        padding: const EdgeInsets.fromLTRB(9, 7, 8, 7),
-        child: Row(
+        shadow: canBuy ? kShadowMd : null,
+        padding: const EdgeInsets.all(9),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('$label · ${fmtMoney(sym, amount)}', style: rText(12, ls: 0.5, height: 1.15)),
-                  const SizedBox(height: 2),
-                  Text(
-                    sub,
-                    style: kText(9, weight: FontWeight.w700, height: 1.3, color: offer.approved ? InkColors.teal2 : InkColors.red2),
+            Row(
+              children: [
+                Expanded(child: Text(kind.shortName, style: rText(12, ls: 0.6, height: 1.1))),
+                if (owned > 0) PillTag('У ВАС: $owned', bg: InkColors.teal, fg: Colors.white),
+              ],
+            ),
+            const SizedBox(height: 3),
+            Text(kind.hint, style: kText(9, weight: FontWeight.w700, color: const Color(0xFF6B5C3E), height: 1.3)),
+            const SizedBox(height: 5),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Цена: ${fmtMoney(sym, price)}', style: kText(10, weight: FontWeight.w900, height: 1.3)),
+                      Text(
+                        'Прибыль ≈ ${fmtMoney(sym, expected)}/мес',
+                        style: kText(9.5, weight: FontWeight.w800, color: InkColors.teal2, height: 1.3),
+                      ),
+                      Text(
+                        'Диапазон ${fmtMoney(sym, range[0])}…${fmtMoney(sym, range[1])}',
+                        style: kText(9.5, weight: FontWeight.w800, color: InkColors.teal2, height: 1.3),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 6),
+                MiniButton(
+                  label: owned > 0 ? 'ЕЩЁ' : 'КУПИТЬ',
+                  fontSize: 10,
+                  color: InkColors.teal,
+                  bottomColor: InkColors.teal2,
+                  onPressed: canBuy
+                      ? () {
+                          final before = g.businesses.length;
+                          g.buyBusiness(kind);
+                          setState(() {
+                            _message = g.businesses.length > before
+                                ? null
+                                : 'Не хватило наличных или действий на «${kind.ruName}».';
+                          });
+                        }
+                      : null,
+                ),
+              ],
             ),
-            const SizedBox(width: 6),
-            MiniButton(
-              label: offer.approved ? 'ВЗЯТЬ' : 'ОТКАЗ',
-              fontSize: 10,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              onPressed: canTake
-                  ? () {
-                      final ok = g.takeLoan(amount);
-                      if (ok) {
-                        Navigator.of(context).pop();
-                      } else {
-                        setState(() => _message = g.actionsLeft <= 0
-                            ? 'Лимит действий исчерпан (${Balance.actionsPerMonth}/${Balance.actionsPerMonth}).'
-                            : offer.reason);
-                      }
-                    }
-                  : null,
-            ),
+            const SizedBox(height: 3),
+            Text(sub, style: kText(8.5, weight: FontWeight.w700, color: InkColors.ink.withValues(alpha: 0.7), height: 1.3)),
           ],
         ),
       ),
@@ -155,7 +735,9 @@ class _LoanDialogState extends State<_LoanDialog> {
   }
 }
 
-// ---------- Словарь терминов (режим обучения) ----------
+// =====================================================================
+// Словарь терминов (режим обучения)
+// =====================================================================
 
 Future<void> showGlossaryDialog(BuildContext context) {
   const terms = <(String, String)>[
@@ -187,6 +769,10 @@ Future<void> showGlossaryDialog(BuildContext context) {
     (
       'Диверсификация',
       'Распределение денег между разными активами (вклад, акции, золото, недвижимость, бизнес), чтобы падение одного не обнулило капитал.'
+    ),
+    (
+      'Аннуитет',
+      'Платёж по кредиту равными суммами: сначала больше процентов, потом больше основного долга. Чем длиннее срок, тем меньше платёж, но больше переплата.'
     ),
   ];
   return showDialog<void>(

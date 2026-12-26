@@ -161,14 +161,21 @@ class _GameScreenState extends State<GameScreen> {
     });
   }
 
-  Future<void> _openLoan() async {
-    if (_rolling || _moving || g.actionsLeft <= 0 || g.finished) return;
+  /// Открыть диалог сделки (кредит, акции, золото, бизнес): после закрытия —
+  /// перерисовать экран и показать последнюю запись журнала (итог сделки).
+  Future<void> _openTradeDialog(Future<void> Function() open) async {
+    if (_rolling || _moving || g.finished) return;
     final before = g.log.length;
-    await showLoanDialog(context, g);
+    await open();
     if (!mounted) return;
     setState(() {});
     if (g.log.length > before) _showToast(logText(g, g.log.last.text));
   }
+
+  Future<void> _openLoan() => _openTradeDialog(() => showLoanDialog(context, g));
+  Future<void> _openStockTrade(bool buy) => _openTradeDialog(() => showStockDialog(context, g, buy: buy));
+  Future<void> _openGoldTrade(bool buy) => _openTradeDialog(() => showGoldDialog(context, g, buy: buy));
+  Future<void> _openBusinessCatalog() => _openTradeDialog(() => showBusinessCatalogDialog(context, g));
 
   String _ptiText(double pti, double limit) => '${(pti * 100).toStringAsFixed(pti > limit + 1e-9 ? 1 : 0)}%';
 
@@ -863,7 +870,6 @@ class _GameScreenState extends State<GameScreen> {
     VoidCallback? act(bool cond, VoidCallback f) => (cond && !noAp) ? f : null;
     final estRent = g.rentalPrice * c.realEstateYield / 100 / 12 * (1 - Balance.rentalVacancyPct / 100);
     final deposit25 = g.cash * 0.25;
-    final gold10 = g.cash * 0.10;
     final down = g.homePrice * Balance.mortgageDownPaymentShare;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
@@ -912,36 +918,36 @@ class _GameScreenState extends State<GameScreen> {
             ),
           if (c.stockMarket)
             _actionTile(
-              title: 'АКЦИИ 25%',
-              sub: 'дрейф ≈${c.stockReturn.toStringAsFixed(1)}% · σ ${c.stockVolatility.toStringAsFixed(0)}% · дивиденды ${Balance.stockDividendPct.round()}%/год',
-              trailing: '+${fmtMoney(sym, g.cash * 0.25)}',
+              title: 'КУПИТЬ АКЦИИ',
+              sub: 'выбор количества: цена ${fmtMoney(sym, g.stockUnitPrice)}/акция · дрейф ≈${c.stockReturn.toStringAsFixed(1)}% · σ ${c.stockVolatility.toStringAsFixed(0)}% · дивиденды ${Balance.stockDividendPct.round()}%/год',
+              trailing: fmtMoney(sym, g.cash),
               color: InkColors.navy,
-              onTap: act(g.cash > 1, () => _do(() => g.buyStocks(g.cash * 0.25))),
+              onTap: act(g.cash >= g.stockUnitPrice, () => _openStockTrade(true)),
             ),
-          if (g.stocks > 1)
+          if (g.stocks > 0.01)
             _actionTile(
               title: 'ПРОДАТЬ АКЦИИ',
-              sub: 'спред ${Balance.saleSpreadStocksPct.round()}% · сейчас ${fmtMoney(sym, g.stocks)}',
+              sub: 'выбор количества · спред ${Balance.saleSpreadStocksPct.round()}% один раз · портфель ${fmtMoney(sym, g.stocks)}',
               trailing: fmtMoney(sym, g.stocks * (1 - Balance.saleSpreadStocksPct / 100)),
               color: InkColors.navy,
-              onTap: act(true, () => _do(() => g.sellStocks(g.stocks))),
+              onTap: act(true, () => _openStockTrade(false)),
             ),
           _actionTile(
-            title: 'ЗОЛОТО 10%',
-            sub: 'FX-индекс ×${g.fxIndex.toStringAsFixed(2)} · защита от инфляции и девальвации',
-            trailing: '+${fmtMoney(sym, gold10)}',
+            title: 'КУПИТЬ ЗОЛОТО/ВАЛЮТУ',
+            sub: 'выбор суммы · FX-индекс ×${g.fxIndex.toStringAsFixed(2)} · защита от инфляции и девальвации',
+            trailing: fmtMoney(sym, g.cash),
             color: InkColors.gold,
             inkLetter: true,
-            onTap: act(g.cash > 1, () => _do(() => g.buyGold(g.cash * 0.10))),
+            onTap: act(g.cash > 1, () => _openGoldTrade(true)),
           ),
-          if (g.gold > 1)
+          if (g.gold > 0.01)
             _actionTile(
-              title: 'ПРОДАТЬ ЗОЛОТО',
-              sub: 'спред ${Balance.saleSpreadGoldPct.round()}% · сейчас ${fmtMoney(sym, g.gold)}',
+              title: 'ПРОДАТЬ ЗОЛОТО/ВАЛЮТУ',
+              sub: 'выбор суммы · спред ${Balance.saleSpreadGoldPct.round()}% один раз · сейчас ${fmtMoney(sym, g.gold)}',
               trailing: fmtMoney(sym, g.gold * (1 - Balance.saleSpreadGoldPct / 100)),
               color: InkColors.gold,
               inkLetter: true,
-              onTap: act(true, () => _do(() => g.sellGold(g.gold))),
+              onTap: act(true, () => _openGoldTrade(false)),
             ),
           if (g.consumerDebt > 1 || g.bankLoan > 1)
             _actionTile(
@@ -975,13 +981,14 @@ class _GameScreenState extends State<GameScreen> {
               color: InkColors.teal,
               onTap: act(g.cash >= g.rentalPrice, () => _do(() => g.buyRental())),
             ),
+          if (g.businessAvailable && g.businesses.isNotEmpty) _businessPortfolio(sym),
           if (g.businessAvailable)
             _actionTile(
-              title: 'ОТКРЫТЬ БИЗНЕС',
-              sub: 'доходность ${g.businessYieldPct.toStringAsFixed(1)}% (${Balance.businessYieldBasePct.round()} + ${Balance.businessYieldPerInitiativePct}×Иниц.) · спрос ±${(Balance.businessDemandSigma * 100).round()}% · OPEX ${Balance.businessOpexPct.round()}%/год',
-              trailing: fmtMoney(sym, g.businessPrice),
+              title: 'КУПИТЬ БИЗНЕС · ${BusinessKind.values.length} ВИДОВ',
+              sub: 'прибыль после операционных расходов, до личных налогов · риск и навык зависят от вида · 1 действие, только наличные',
+              trailing: 'каталог →',
               color: InkColors.teal,
-              onTap: act(g.cash >= g.businessPrice, () => _do(() => g.buyBusiness())),
+              onTap: _openBusinessCatalog,
             ),
           if (g.expanded && !g.hasCar)
             _actionTile(
@@ -995,7 +1002,7 @@ class _GameScreenState extends State<GameScreen> {
             _actionTile(
               title: 'КРЕДИТ В БАНКЕ',
               sub: 'DTI ${(g.dtiNow * 100).round()}% из лимита ${(g.maxDti * 100).round()}% · ставка от нагрузки и связей/харизмы',
-              trailing: '1/3/6 окл.',
+              trailing: g.bankLoan > 0.01 ? 'платёж ${fmtMoney(sym, g.bankPayment)}/мес' : 'сумма · срок · график',
               color: InkColors.purple,
               onTap: act(true, _openLoan),
             ),
@@ -1018,6 +1025,58 @@ class _GameScreenState extends State<GameScreen> {
         ],
       ),
     );
+  }
+
+  /// Портфель бизнесов: вид, стоимость, ожидаемая прибыль, этап запуска и бусты.
+  Widget _businessPortfolio(String sym) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: HardBox(
+        color: InkColors.cream,
+        radius: 10,
+        border: 2.5,
+        shadow: kShadowSm,
+        padding: const EdgeInsets.all(9),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text('МОИ БИЗНЕСЫ', style: rText(10, ls: 1.4))),
+                Text('≈ ${fmtMoney(sym, g.businessMonthlyExpected)}/мес', style: mText(10, color: InkColors.teal2)),
+              ],
+            ),
+            const SizedBox(height: 4),
+            for (final b in g.businesses)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${b.kind.shortName} · ${fmtMoney(sym, b.value)}', style: kText(9.5, weight: FontWeight.w900, height: 1.3)),
+                    Text(
+                      '≈ ${fmtMoney(sym, g.businessExpectedMonthly(b))}/мес${_businessStatus(b)}',
+                      style: kText(8.5, weight: FontWeight.w700, color: const Color(0xFF6B5C3E), height: 1.3),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _businessStatus(BusinessAsset b) {
+    final parts = <String>[];
+    final ramp = Balance.businessRampMonths[b.kind.index];
+    if (ramp > 0 && b.monthsOwned < ramp) parts.add('запуск ${b.monthsOwned}/$ramp мес');
+    if (b.boostMonths > 0) {
+      final pct = (b.boostPct * 100).round();
+      parts.add('${pct >= 0 ? '+' : '−'}${pct.abs()}% на ${b.boostMonths} мес');
+    }
+    parts.add('риск ${b.kind.riskLabel}');
+    return ' · ${parts.join(' · ')}';
   }
 
   // ---------- Вкладка «Навыки» (обучение прямо в списке) ----------
@@ -1196,7 +1255,7 @@ class _GameScreenState extends State<GameScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Порог переговоров: (Карьера+Харизма)/2 ≥ ${g.negotiateThreshold.toStringAsFixed(1)} · DTI-лимит ${(g.maxDti * 100).round()}% · доходность бизнеса ${g.businessYieldPct.toStringAsFixed(1)}%',
+            'Порог переговоров: (Карьера+Харизма)/2 ≥ ${g.negotiateThreshold.toStringAsFixed(1)} · DTI-лимит ${(g.maxDti * 100).round()}% · бизнесы: ${g.businesses.length} (≈ ${fmtMoney(g.c.symbol, g.businessMonthlyExpected)}/мес)',
             textAlign: TextAlign.center,
             style: kText(9, weight: FontWeight.w700, height: 1.35),
           ),

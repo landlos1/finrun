@@ -134,6 +134,63 @@ class GameEvent {
   });
 }
 
+/// Виды бизнеса (v0.6): у каждого своя цена (в месячных окладах), базовая
+/// чистая прибыль (после операционных расходов, до личных налогов), риск (σ),
+/// границы прибыли, этап запуска и навык, который усиливает бизнес.
+enum BusinessKind { vending, ecommerce, repair, foodtruck, storage, coffee, digital }
+
+extension BusinessKindInfo on BusinessKind {
+  String get ruName => switch (this) {
+        BusinessKind.vending => 'Вендинговые автоматы',
+        BusinessKind.ecommerce => 'Интернет-магазин',
+        BusinessKind.repair => 'Сервис ремонта',
+        BusinessKind.foodtruck => 'Фудтрак / киоск',
+        BusinessKind.storage => 'Арендные кладовые',
+        BusinessKind.coffee => 'Кофейня по франшизе',
+        BusinessKind.digital => 'Цифровой продукт',
+      };
+  String get shortName => switch (this) {
+        BusinessKind.vending => 'ВЕНДИНГ',
+        BusinessKind.ecommerce => 'ИНТЕРНЕТ-МАГАЗИН',
+        BusinessKind.repair => 'СЕРВИС РЕМОНТА',
+        BusinessKind.foodtruck => 'ФУДТРАК',
+        BusinessKind.storage => 'КЛАДОВЫЕ',
+        BusinessKind.coffee => 'КОФЕЙНЯ',
+        BusinessKind.digital => 'ЦИФРОВОЙ ПРОДУКТ',
+      };
+  String get hint => switch (this) {
+        BusinessKind.vending => 'Низкий риск: стабильная прибыль, поломки редки',
+        BusinessKind.ecommerce => 'Средний риск: продажи качает, склад требует контроля',
+        BusinessKind.repair => 'Средний риск: заказы зависят от мастера и репутации',
+        BusinessKind.foodtruck => 'Высокий риск: спрос, сезон, локация и проверки',
+        BusinessKind.storage => 'Низкий риск: ровный доход, но возможен простой',
+        BusinessKind.coffee => 'Высокий риск: высокие постоянные расходы, бренд держит спрос',
+        BusinessKind.digital => 'Очень высокий риск: 2 месяца запуска, потом рост',
+      };
+  String get riskLabel => switch (this) {
+        BusinessKind.vending => 'НИЗКИЙ',
+        BusinessKind.ecommerce => 'СРЕДНИЙ',
+        BusinessKind.repair => 'СРЕДНИЙ',
+        BusinessKind.foodtruck => 'ВЫСОКИЙ',
+        BusinessKind.storage => 'НИЗКИЙ',
+        BusinessKind.coffee => 'ВЫСОКИЙ',
+        BusinessKind.digital => 'ОЧЕНЬ ВЫСОКИЙ',
+      };
+  /// Навык, влияющий на прибыль (из balance.json → business.skillIndex).
+  Skill get skill => Skill.values[Balance.businessSkillIndex[index]];
+}
+
+/// Купленное предприятие: вид, вложенная стоимость (цена покупки), месяцев
+/// владения (этап запуска), временный буст прибыли (реклама/локация/спад).
+class BusinessAsset {
+  final BusinessKind kind;
+  double value;
+  int monthsOwned;
+  int boostMonths;
+  double boostPct;
+  BusinessAsset(this.kind, this.value, {this.monthsOwned = 0, this.boostMonths = 0, this.boostPct = 0});
+}
+
 /// Решение банка по заявке на кредит (DTI — только потреб. долг и кредиты банка).
 class LoanOffer {
   final double amount;
@@ -142,6 +199,14 @@ class LoanOffer {
   final double dtiAfter; // долговая нагрузка после кредита (доля годового дохода)
   final double maxDti; // лимит банка с учётом связей и харизмы
   final String reason;
+
+  // Аннуитетная схема (v0.6): срок, платёж, полная выплата и переплата.
+  final int termMonths;
+  final double monthlyPayment;
+  final double totalPaid;
+  final double overpayment;
+  final double paymentToIncome; // платёж / месячный доход
+
   const LoanOffer({
     required this.amount,
     required this.approved,
@@ -149,7 +214,21 @@ class LoanOffer {
     required this.dtiAfter,
     required this.maxDti,
     required this.reason,
+    this.termMonths = 12,
+    this.monthlyPayment = 0,
+    this.totalPaid = 0,
+    this.overpayment = 0,
+    this.paymentToIncome = 0,
   });
+}
+
+/// Аннуитетный платёж: P × r / (1 − (1 + r)^−n), r = ставка/12, n — число месяцев.
+double annuityPayment(double principal, double annualRatePct, int months) {
+  if (principal <= 0 || months <= 0) return 0;
+  final r = annualRatePct / 100 / 12;
+  if (r <= 0) return principal / months;
+  final factor = math.pow(1 + r, -months).toDouble();
+  return principal * r / (1 - factor);
 }
 
 const int kMonthsTarget = 24;
@@ -197,13 +276,18 @@ class GameState {
   double stocks = 0;
   double gold = 0; // валюта/золото — защитный актив, номинал в местной валюте
   double consumerDebt = 0; // долги из событий/рассрочек
-  double bankLoan = 0; // кредит в банке
-  double bankRate = 0; // ставка по кредиту банка (средневзвешенная), % годовых
+  double bankLoan = 0; // кредит в банке (остаток основного долга)
+  double bankRate = 0; // ставка по кредиту банка, % годовых
+  double bankPayment = 0; // аннуитетный платёж в месяц по графику
+  int bankMonthsLeft = 0; // сколько платежей осталось
   double mortgageDebt = 0;
   double homeValue = 0;
   double rentalValue = 0;
-  double businessValue = 0;
   bool ownsHome = false;
+
+  /// Портфель бизнесов (v0.6): разные виды с собственной ценой, прибылью и риском.
+  final List<BusinessAsset> businesses = [];
+  double get businessValue => businesses.fold(0.0, (a, b) => a + b.value);
 
   /// Автомобиль (покупка во вкладке «Рынок» в режиме expanded): даёт актив,
   /// расходы на содержание и открывает событие ДТП и полис «Авто».
@@ -294,8 +378,9 @@ class GameState {
   /// Дефлятор CPI: реальные величины = номинальные / cpi.
   double cpi = 1.0;
 
-  /// Месячный коэффициент спроса на бизнес (риск активов, σ = 20%).
-  double businessDemandFactor = 1.0;
+  /// Последний расчёт прибыли бизнесов за закрытый месяц (факт и ожидание).
+  double lastBusinessIncome = 0;
+  double lastBusinessExpected = 0;
 
   int lastRaiseMonth = -999;
   int lastCharityMonth = -999;
@@ -549,15 +634,14 @@ class GameState {
   double get homeOwnershipCostMonthly =>
       ownsHome ? homeValue * Balance.homeOwnershipCostPct / 100 / 12 : 0.0;
   double get rentalOwnershipCostMonthly => rentalValue * Balance.rentalRepairPct / 100 / 12;
-  double get businessOpexMonthly => businessValue * Balance.businessOpexPct / 100 / 12;
 
   /// Автомобиль: цена = carPriceIncomeMult × месячный оклад, содержание — carOwnershipCostPct %/год.
   double get carPrice => monthlyIncome * Balance.carPriceIncomeMult;
   double get carOwnershipCostMonthly => carValue * Balance.carOwnershipCostPct / 100 / 12;
 
-  /// Стоимость владения активами (ремонт/налог жилья, ремонт аренды, OPEX бизнеса, авто).
-  double get ownershipCostsMonthly =>
-      homeOwnershipCostMonthly + rentalOwnershipCostMonthly + businessOpexMonthly + carOwnershipCostMonthly;
+  /// Стоимость владения активами (ремонт/налог жилья, ремонт аренды, авто).
+  /// Бизнес тут не учитывается: его прибыль показывается уже после операционных расходов.
+  double get ownershipCostsMonthly => homeOwnershipCostMonthly + rentalOwnershipCostMonthly + carOwnershipCostMonthly;
 
   double get monthlyExpenses => baseExpenses + (ownsHome ? 0 : rentMonthly) + ownershipCostsMonthly;
 
@@ -574,19 +658,88 @@ class GameState {
   /// Дивиденды по акциям (гросс).
   double get stockDividendMonthly => stocks * Balance.stockDividendPct / 100 / 12;
 
-  double get businessPrice => monthlyExpenses * Balance.businessPriceExpensesMult;
+  /// Цена «одной акции» для выбора количества в UI (доля месячного оклада).
+  double get stockUnitPrice => math.max(1.0, monthlyIncome * Balance.stockUnitPricePct / 100);
+  /// Шаг суммы для золота/валюты (доля месячного оклада).
+  double get tradeStep => math.max(1.0, monthlyIncome * Balance.tradeStepShare);
 
-  /// Доходность бизнеса: businessYieldBasePct + businessYieldPerInitiativePct × Инициативность.
-  double get businessYieldPct =>
-      Balance.businessYieldBasePct + (skills[Skill.initiative] ?? 0.0) * Balance.businessYieldPerInitiativePct;
+  // ---------- Бизнесы (v0.6) ----------
+  /// Цена бизнеса = priceMonths × месячный нетто-оклад.
+  double businessPriceOf(BusinessKind kind) => monthlyIncome * Balance.businessPriceMonths[kind.index];
 
-  /// Месячный доход бизнеса (гросс) с учётом месячного спроса (риск ±σ).
-  double get businessMonthlyIncome => businessValue * businessYieldPct / 100 / 12 * businessDemandFactor;
+  /// Базовая месячная ставка прибыли (в % от стоимости) с учётом навыка бизнеса.
+  /// Навык повышает ставку до границ диапазона [minMonthlyPct … maxMonthlyPct] вида.
+  double businessBaseRatePct(BusinessKind kind) => (Balance.businessBaseMonthlyPct[kind.index] +
+          Balance.businessSkillBonusPct[kind.index] * (skills[kind.skill] ?? 0.0))
+      .clamp(Balance.businessMinMonthlyPct[kind.index], Balance.businessMaxMonthlyPct[kind.index])
+      .toDouble();
+
+  /// Множитель этапа запуска (цифровой продукт первые месяцы отдаёт лишь часть прибыли).
+  double _businessRampFactor(BusinessAsset b) {
+    final rampMonths = Balance.businessRampMonths[b.kind.index];
+    if (rampMonths <= 0 || b.monthsOwned >= rampMonths) return 1.0;
+    return Balance.businessRampFactor[b.kind.index];
+  }
+
+  /// Ожидаемая чистая прибыль бизнеса в месяц (после операционных расходов, до личных налогов):
+  /// стоимость × (базовая ставка + бонус навыка) × этап запуска × временный буст.
+  /// [withBoost] = false — прибыль до временных бустов/спадов (для расчётов событий).
+  double businessExpectedMonthly(BusinessAsset b, {bool withBoost = true}) =>
+      b.value * businessBaseRatePct(b.kind) / 100 * _businessRampFactor(b) * (withBoost ? 1 + b.boostPct : 1.0);
+
+  /// Ожидаемая месячная прибыль всего портфеля бизнесов (прогноз и пассивный доход).
+  double get businessMonthlyExpected => businesses.fold(0.0, (a, b) => a + businessExpectedMonthly(b));
+
+  /// Ожидаемая прибыль бизнеса в месяц (до налога на пассив) — совместимое имя.
+  double get businessMonthlyIncome => businessMonthlyExpected;
+
+  /// Диапазон месячной прибыли бизнеса [мин, макс] с учётом этапа запуска и буста.
+  List<double> businessMonthlyRange(BusinessKind kind, double value, {int monthsOwned = 0, double boostPct = 0}) {
+    final tmp = BusinessAsset(kind, value, monthsOwned: monthsOwned, boostPct: boostPct);
+    final ramp = _businessRampFactor(tmp);
+    final lo = Balance.businessMinMonthlyPct[kind.index] * value / 100 * ramp * (1 + boostPct);
+    final hi = Balance.businessMaxMonthlyPct[kind.index] * value / 100 * ramp * (1 + boostPct);
+    return [lo, hi];
+  }
 
   bool get businessAvailable => c.iso != 'PRK';
 
+  /// Случайная реализация прибыли за месяц по каждому бизнесу (этап запуска и буст учтены).
+  /// Сдвигает счётчики: monthsOwned++, boostMonths-- (буст снимается по истечении).
+  double _rollBusinessMonth() {
+    var total = 0.0;
+    for (final b in businesses) {
+      final i = b.kind.index;
+      final rate = (businessBaseRatePct(b.kind) + Balance.businessMonthlySigmaPct[i] * _randn())
+          .clamp(Balance.businessMinMonthlyPct[i], Balance.businessMaxMonthlyPct[i])
+          .toDouble();
+      total += b.value * rate / 100 * _businessRampFactor(b) * (1 + b.boostPct);
+      b.monthsOwned++;
+      if (b.boostMonths > 0) {
+        b.boostMonths--;
+        if (b.boostMonths == 0) b.boostPct = 0;
+      }
+    }
+    return total;
+  }
+
+  /// Бизнесы, подходящие под набор видов (для бизнес-событий).
+  Iterable<BusinessAsset> businessesOf(Set<BusinessKind> kinds) => businesses.where((b) => kinds.contains(b.kind));
+
+  /// Суммарная ожидаемая месячная прибыль бизнесов выбранных видов.
+  double expectedMonthlyOf(Set<BusinessKind> kinds, {bool withBoost = true}) =>
+      businessesOf(kinds).fold(0.0, (a, b) => a + businessExpectedMonthly(b, withBoost: withBoost));
+
+  /// Временный буст прибыли для бизнесов выбранных видов (+pct, months получок).
+  void boostBusinesses(Set<BusinessKind> kinds, double pct, int months) {
+    for (final b in businessesOf(kinds)) {
+      b.boostPct = pct;
+      b.boostMonths = months;
+    }
+  }
+
   double get passiveIncomeGross =>
-      depositMonthlyInterest + rentalMonthlyIncome + stockDividendMonthly + businessMonthlyIncome;
+      depositMonthlyInterest + rentalMonthlyIncome + stockDividendMonthly + businessMonthlyExpected;
   double get passiveTaxMonthly => passiveIncomeGross * passiveTaxRate;
 
   /// Пассивный доход нетто (после налога на пассив).
@@ -634,22 +787,28 @@ class GameState {
   double get totalDebt => consumerDebt + bankLoan + mortgageDebt + cardDebt + microLoan + unpaidBills;
   double get creditDebt => consumerDebt + bankLoan + cardDebt + microLoan + unpaidBills;
 
+  /// Проценты по потреб. долгу и ипотеке (+ карта/МФО в expanded). Кредит банка идёт
+  /// отдельным аннуитетным платежом [bankPaymentMonthly], чтобы не задваивать проценты.
   double get debtInterestMonthly =>
       consumerDebt * c.lendingRate / 100 / 12 +
-      bankLoan * bankRate / 100 / 12 +
       mortgageDebt * c.mortgageRate / 100 / 12 +
       (expanded ? cardInterestMonthly + mfiInterestMonthly : 0.0);
+
+  /// Плановый аннуитетный платёж по кредиту банка (0, если кредита нет).
+  double get bankPaymentMonthly => bankLoan > 0.01 && bankMonthsLeft > 0 ? bankPayment : 0.0;
 
   double get monthlyNet =>
       monthlyIncome +
       passiveIncome -
       monthlyExpenses -
       debtInterestMonthly -
+      bankPaymentMonthly -
       (expanded ? insurancePremiumMonthly + subscriptionMonthly : 0.0);
 
   /// Обязательные расходы и платежи для цели свободы: расходы (+ проценты,
-  /// страховки и подписки в расширенном режиме).
-  double get freedomTarget => monthlyExpenses + (expanded ? insurancePremiumMonthly + subscriptionMonthly + debtInterestMonthly : 0.0);
+  /// платёж по кредиту банка, страховки и подписки в расширенном режиме).
+  double get freedomTarget =>
+      monthlyExpenses + (expanded ? insurancePremiumMonthly + subscriptionMonthly + debtInterestMonthly + bankPaymentMonthly : 0.0);
 
   /// Доля пути к свободе: пассивный доход (нетто) / обязательные расходы и платежи.
   double get freedomProgress =>
@@ -723,20 +882,45 @@ class GameState {
   double get maxPti => Balance.maxPti;
 
   /// Оценка банком заявки на кредит [amount] без изменения состояния.
-  LoanOffer evaluateLoan(double amount) {
+  /// Оценка банком заявки на кредит [amount] на срок [termMonths] (по умолчанию
+  /// credit.loanDefaultTermMonths). Возвращает ставку, аннуитетный платёж, полную
+  /// выплату, переплату и долю платежа в доходе; состояние игры не меняет.
+  LoanOffer evaluateLoan(double amount, {int termMonths = 0}) {
+    final term = termMonths > 0 ? termMonths : Balance.loanDefaultTermMonths;
     final annualIncome = math.max(monthlyIncome * 12, 1.0);
     final dtiAfter = (creditDebt + amount) / annualIncome;
     final limit = maxDti;
+    LoanOffer make({required bool approved, required double rate, required String reason}) {
+      final pay = approved ? annuityPayment(amount, rate, term) : 0.0;
+      return LoanOffer(
+        amount: amount,
+        approved: approved,
+        rate: rate,
+        dtiAfter: dtiAfter,
+        maxDti: limit,
+        reason: reason,
+        termMonths: term,
+        monthlyPayment: pay,
+        totalPaid: pay * term,
+        overpayment: pay * term - amount,
+        paymentToIncome: monthlyIncome > 0 ? pay / monthlyIncome : 0,
+      );
+    }
+
     if (!bankAvailable) {
-      return LoanOffer(amount: amount, approved: false, rate: 0, dtiAfter: dtiAfter, maxDti: limit,
-          reason: 'В этой стране банковский кредит недоступен.');
+      return make(approved: false, rate: 0, reason: 'В этой стране банковский кредит недоступен.');
     }
     if (amount <= 0) {
-      return LoanOffer(amount: amount, approved: false, rate: 0, dtiAfter: dtiAfter, maxDti: limit, reason: 'Сумма кредита должна быть больше нуля.');
+      return make(approved: false, rate: 0, reason: 'Сумма кредита должна быть больше нуля.');
+    }
+    if (bankLoan > 0.01) {
+      return make(approved: false, rate: 0,
+          reason: 'У вас уже есть действующий кредит банка (${fmtUsd(bankLoan)}, платёж ${fmtUsd(bankPayment)}/мес). Погасите его, прежде чем брать новый.');
     }
     if (dtiAfter > limit) {
-      return LoanOffer(
-        amount: amount, approved: false, rate: 0, dtiAfter: dtiAfter, maxDti: limit,
+      return make(
+        approved: false,
+        rate: 0,
         reason: 'Банк отказал: нагрузка ${(dtiAfter * 100).round()}% выше лимита ${(limit * 100).round()}%. '
             'Помогут связи и харизма (сейчас ${creditSkillScore.toStringAsFixed(1)} из 10) или погашение долга.',
       );
@@ -748,34 +932,87 @@ class GameState {
     final raw = c.lendingRate * riskMult * skillDiscount * (expanded ? ratingRateFactor : 1.0);
     final rate = raw.clamp(c.lendingRate * Balance.rateFloorMult, c.lendingRate * Balance.rateCapMult).toDouble();
     final high = dtiAfter > Balance.highLoadThreshold;
-    return LoanOffer(
-      amount: amount, approved: true, rate: rate, dtiAfter: dtiAfter, maxDti: limit,
+    return make(
+      approved: true,
+      rate: rate,
       reason: high
           ? 'Одобрено, но ставка повышена из-за высокой нагрузки (${(dtiAfter * 100).round()}%).'
           : 'Одобрено: нагрузка ${(dtiAfter * 100).round()}% из ${(limit * 100).round()}% возможных.',
     );
   }
 
-  /// Взять кредит: 1 действие; при одобрении деньги зачисляются на счёт, долг растёт.
-  bool takeLoan(double amount) {
+  /// Потолок суммы нового кредита по лимиту DTI (без учёта банковского долга — он запрещает новый кредит).
+  double get maxLoanAmount => math.max(0.0, maxDti * monthlyIncome * 12 - creditDebt);
+
+  /// Взять кредит: 1 действие; аннуитетный график на [termMonths] (по умолчанию 12).
+  /// Пока действует кредит банка, новый не выдаётся (сначала погасите).
+  bool takeLoan(double amount, {int termMonths = 0}) {
     if (!_actionGuard()) return false;
-    final offer = evaluateLoan(amount);
+    final offer = evaluateLoan(amount, termMonths: termMonths);
     if (!offer.approved) {
       badDecisions++;
       log.add(GameLogEntry(month, offer.reason, 'info'));
       return false;
     }
     _useAction();
-    final newBal = bankLoan + amount;
-    bankRate = newBal > 0 ? (bankLoan * bankRate + amount * offer.rate) / newBal : offer.rate;
-    bankLoan = newBal;
+    bankLoan = amount;
+    bankRate = offer.rate;
+    bankPayment = offer.monthlyPayment;
+    bankMonthsLeft = offer.termMonths;
     cash += amount;
     totalBorrowed += amount;
-    log.add(GameLogEntry(month, 'Кредит в банке: +${fmtUsd(amount)} под ${offer.rate.toStringAsFixed(1)}% (DTI ${(offer.dtiAfter * 100).round()}% из ${(offer.maxDti * 100).round()}%).', 'action'));
+    log.add(GameLogEntry(month,
+        'Кредит в банке: +${fmtUsd(amount)} под ${offer.rate.toStringAsFixed(1)}% на ${offer.termMonths} мес. '
+        'Платёж ${fmtUsd(offer.monthlyPayment)}/мес, всего выплат ${fmtUsd(offer.totalPaid)} (переплата ${fmtUsd(offer.overpayment)}). '
+        'DTI ${(offer.dtiAfter * 100).round()}% из ${(offer.maxDti * 100).round()}%.',
+        'action'));
     _checkEnd();
     return true;
   }
 
+  /// Закрыть кредит банка (полное погашение или конец графика).
+  void _closeBankLoan() {
+    if (bankLoan <= 0.01 && bankPayment <= 0.01) return;
+    bankLoan = 0;
+    bankPayment = 0;
+    bankMonthsLeft = 0;
+    log.add(GameLogEntry(month, 'Кредит банка погашен полностью.', 'milestone'));
+  }
+
+  /// Пересчитать аннуитет после досрочного погашения части кредита (срок сохраняется).
+  void _recalcBankPayment() {
+    if (bankLoan <= 0.01) {
+      _closeBankLoan();
+      return;
+    }
+    bankPayment = annuityPayment(bankLoan, bankRate, math.max(1, bankMonthsLeft));
+  }
+
+  /// Провести платёж по кредиту банка за месяц: проценты = остаток × ставка/12;
+  /// платёж сначала гасит проценты, затем основной долг. При неполной оплате
+  /// непогашенные проценты капитализируются, срок не уменьшается. Возвращает проценты.
+  double _applyBankPayment(double paid, double due) {
+    if (bankLoan <= 0.01) return 0;
+    final interest = bankLoan * bankRate / 100 / 12;
+    if (paid + 0.01 >= due) {
+      final principal = math.max(0.0, math.min(bankLoan, paid - interest));
+      bankLoan = math.max(0.0, bankLoan - principal);
+      bankMonthsLeft = math.max(0, bankMonthsLeft - 1);
+      if (bankLoan <= 0.01) {
+        bankLoan = 0;
+        _closeBankLoan();
+      } else if (bankMonthsLeft == 0) {
+        // Остаток от округления последнего платежа — закрываем одним платежом.
+        bankMonthsLeft = 1;
+        _recalcBankPayment();
+      }
+    } else {
+      final unpaidInterest = math.max(0.0, interest - paid);
+      final principalPaid = math.max(0.0, paid - interest);
+      bankLoan = math.max(0.0, bankLoan - principalPaid) + unpaidInterest;
+    }
+    return interest;
+  }
   // ---------- Деньги ----------
   /// Автоматическое каскадное списание для ОБЯЗАТЕЛЬНЫХ платежей (расходы месяца,
   /// проценты): кэш → вклад (комиссия 1%) → акции (спред 5%) → золото (спред 3%)
@@ -1166,10 +1403,11 @@ class GameState {
       }
     }
 
-    // Спрос на бизнес (риск активов).
-    businessDemandFactor = businessValue > 0
-        ? (1 + Balance.businessDemandSigma * _randn()).clamp(0.4, 1.6).toDouble()
-        : 1.0;
+    // Бизнесы (v0.6): фактическая прибыль месяца по каждому виду (риск, этап запуска, буст).
+    final bizExpectedBefore = businessMonthlyExpected;
+    final bizActual = _rollBusinessMonth();
+    lastBusinessIncome = bizActual;
+    lastBusinessExpected = bizExpectedBefore;
 
     // Вклад: проценты (гросс) зачисляются на вклад.
     final depInterest = depositMonthlyInterest;
@@ -1185,14 +1423,21 @@ class GameState {
       stocks = math.max(0, stocks * (1 + mu + sigma * _randn()));
     }
 
-    final pGross = passiveIncomeGross;
-    final pTax = pGross * passiveTaxRate;
+    final pGross = depositMonthlyInterest + rentalMonthlyIncome + stockDividendMonthly + bizActual;
+    final pTax = math.max(0.0, pGross) * passiveTaxRate;
     final pNet = pGross - pTax;
     final incomeReceived = monthlyIncome;
     cash += incomeReceived + pNet;
+    if (cash < 0) {
+      // Убыток бизнеса не уводит наличные в минус: нехватка уходит в потребительский долг.
+      consumerDebt += -cash;
+      log.add(GameLogEntry(month, 'Убыток бизнеса ${fmtUsd(-cash)} покрыт потребительским долгом.', 'expense'));
+      cash = 0;
+    }
     final expenses = monthlyExpenses;
     final interest = debtInterestMonthly;
-    final need = expenses + interest;
+    final bankDue = bankLoan > 0.01 ? math.min(bankPayment, bankLoan + bankLoan * bankRate / 100 / 12) : 0.0;
+    final need = expenses + interest + bankDue;
 
     // Просрочка: обязательства не покрываются доходом и ликвидными активами.
     final liquid = cash +
@@ -1206,13 +1451,14 @@ class GameState {
     }
 
     // Статистика качества решений (начисления месяца).
-    final netFlow = incomeReceived + pNet - expenses - interest;
+    final netFlow = incomeReceived + pNet - expenses - interest - bankDue;
     _evaluatedMonths++;
     _flowSum += netFlow;
     _incomeSum += incomeReceived;
     if (netFlow < 0) _negativeFlowMonths++;
 
-    spend(need, reason: 'обязательные расходы и проценты');
+    spend(need, reason: 'обязательные расходы, проценты и кредит банка');
+    if (bankDue > 0.01) _applyBankPayment(bankDue, bankDue);
     if (cash > Balance.idleCashPillows * expenses) _idleCashMonths++;
     peakDti = math.max(peakDti, dtiNow);
 
@@ -1235,11 +1481,11 @@ class GameState {
       log.add(GameLogEntry(month, 'Выгорание: доход −${Balance.burnoutIncomeDropPct.round()}% на ${Balance.burnoutMonths} мес. Устойчивость и отдых снижают стресс.', 'expense'));
     }
 
-    final demandNote = businessValue > 0 ? ', спрос бизнеса ×${businessDemandFactor.toStringAsFixed(2)}' : '';
+    final demandNote = businesses.isNotEmpty ? ', бизнес ${fmtUsd(bizActual)} (ожидалось ${fmtUsd(lastBusinessExpected)})' : '';
     log.add(GameLogEntry(
         month,
         'Получка (ход $boardTurns): доход ${fmtUsd(incomeReceived)} нетто, пассив ${fmtUsd(pNet)} (налог ${fmtUsd(pTax)}), '
-        'расходы ${fmtUsd(expenses)} (в т.ч. владение ${fmtUsd(ownershipCostsMonthly)}), проценты ${fmtUsd(interest)}. '
+        'расходы ${fmtUsd(expenses)} (в т.ч. владение ${fmtUsd(ownershipCostsMonthly)}), проценты ${fmtUsd(interest)}, кредит банка ${fmtUsd(bankDue)}. '
         'Стресс ${stress.round()}/100$demandNote.',
         'income'));
     _settleFriendLoan();
@@ -1361,7 +1607,13 @@ class GameState {
     if (paid <= 0.01) return;
     cash -= paid;
     goodDecisions++;
-    log.add(GameLogEntry(month, 'Погасил долг на ${fmtUsd(paid)} (банк: ${fmtUsd(bankLoan)}, потреб.: ${fmtUsd(consumerDebt)}).', 'action'));
+    // После досрочного погашения части кредита банка пересчитываем аннуитет (срок тот же).
+    if (bankLoan <= 0.01) {
+      _closeBankLoan();
+    } else if (start - left > 0) {
+      _recalcBankPayment();
+    }
+    log.add(GameLogEntry(month, 'Погасил долг на ${fmtUsd(paid)} (банк: ${fmtUsd(bankLoan)}, платёж ${fmtUsd(bankPaymentMonthly)}, потреб.: ${fmtUsd(consumerDebt)}).', 'action'));
     _checkEnd();
   }
 
@@ -1429,28 +1681,43 @@ class GameState {
     _checkEnd();
   }
 
-  /// Открыть/купить бизнес: стоимость businessPriceExpensesMult × расходы,
-  /// доходность businessYieldBasePct + businessYieldPerInitiativePct × Инициативность,
-  /// риск спроса ±σ, OPEX 2%/год.
-  void buyBusiness() {
+  /// Купить бизнес вида [kind] (v0.6): 1 действие, полная оплата наличными.
+  /// Цена = businessPriceOf(kind); прибыль показывается после операционных расходов
+  /// и до личных налогов; риск и этап запуска зависят от вида.
+  void buyBusiness(BusinessKind kind) {
     if (!_actionGuard() || !businessAvailable) return;
-    final price = businessPrice;
-    if (cash < price) {
-      log.add(GameLogEntry(month, 'На бизнес нужно ${fmtUsd(price)} — не хватает.', 'info'));
+    final price = businessPriceOf(kind);
+    if (cash + 1e-9 < price) {
+      log.add(GameLogEntry(month, 'На «${kind.ruName}» нужно ${fmtUsd(price)} наличными — не хватает ${fmtUsd(price - cash)}.', 'info'));
       return;
     }
     _useAction();
     cash -= price;
-    businessValue += price;
+    addBusiness(kind, price);
     goodDecisions++;
+    final r = businessMonthlyRange(kind, price);
     log.add(GameLogEntry(
         month,
-        'Открыл бизнес за ${fmtUsd(price)}: доходность ${businessYieldPct.toStringAsFixed(1)}% годовых (спрос меняется ±${(Balance.businessDemandSigma * 100).round()}% в месяц), '
-        'OPEX ${fmtUsd(price * Balance.businessOpexPct / 100 / 12)}/мес.',
+        'Куплен бизнес «${kind.ruName}» за ${fmtUsd(price)}: ожидаемая прибыль ≈ ${fmtUsd(businessExpectedMonthly(businesses.last))}/мес '
+        '(диапазон ${fmtUsd(r[0])}…${fmtUsd(r[1])}, риск ${kind.riskLabel}, навык «${kind.skill.ruName}»), после операционных расходов, до личных налогов.',
         'milestone'));
     _checkEnd();
   }
 
+  /// Добавить бизнес в портфель (покупка, сделка события, тесты).
+  void addBusiness(BusinessKind kind, double value, {int monthsOwned = 0}) {
+    businesses.add(BusinessAsset(kind, value, monthsOwned: monthsOwned));
+  }
+
+  /// Купить бизнес по особой цене (сделка со скидкой из события): платёж наличными,
+  /// действие не тратится. Возвращает true, если покупка прошла.
+  bool buyBusinessAt(BusinessKind kind, double price) {
+    if (!businessAvailable || price <= 0 || cash + 1e-9 < price) return false;
+    cash -= price;
+    addBusiness(kind, price);
+    goodDecisions++;
+    return true;
+  }
   /// Доступна ли благотворительность сейчас (кулдаун 6 мес и хватает наличных).
   int get charityCooldownLeft => math.max(0, Balance.charityCooldownMonths - (month - lastCharityMonth));
   bool get canDonate => charityCooldownLeft == 0 && cash >= monthlyIncome * Balance.charityShareIncome;
@@ -1780,10 +2047,11 @@ class GameState {
       }
     }
 
-    // Спрос на бизнес.
-    businessDemandFactor = businessValue > 0
-        ? (1 + Balance.businessDemandSigma * _randn()).clamp(0.4, 1.6).toDouble()
-        : 1.0;
+    // Бизнесы (v0.6): фактическая прибыль месяца (риск, этап запуска, буст).
+    final bizExpectedBefore = businessMonthlyExpected;
+    final bizActual = _rollBusinessMonth();
+    lastBusinessIncome = bizActual;
+    lastBusinessExpected = bizExpectedBefore;
 
     // 1. Начисления: проценты по вкладу и рыночная переоценка акций.
     final depInterest = depositMonthlyInterest;
@@ -1798,13 +2066,20 @@ class GameState {
       stocks = math.max(0, stocks * (1 + mu + sigma * _randn()));
     }
 
-    // Оклад и чистый пассив поступают на счёт.
-    final pGross = passiveIncomeGross;
-    final pTax = pGross * passiveTaxRate;
+    // Оклад и чистый пассив поступают на счёт (пассив — с фактической прибылью бизнесов).
+    final pGross = depositMonthlyInterest + rentalMonthlyIncome + stockDividendMonthly + bizActual;
+    final pTax = math.max(0.0, pGross) * passiveTaxRate;
     final pNet = pGross - pTax;
     final salary = monthlyIncome;
     final incomeReceived = salary + pNet;
     cash += incomeReceived;
+    if (cash < 0) {
+      // Убыток бизнеса не уводит наличные в минус: нехватка уходит в неоплаченные счета.
+      unpaidBills += -cash;
+      _missedThisMonth.add('bills');
+      log.add(GameLogEntry(month, 'Убыток бизнеса ${fmtUsd(-cash)} ушёл в неоплаченные счета.', 'expense'));
+      cash = 0;
+    }
 
     // 2. Обязательные начисления месяца: расходы, страховые премии, подписки.
     final premiums = insurancePremiumMonthly;
@@ -1862,14 +2137,24 @@ class GameState {
       }
     }
 
-    // 3.4. Проценты по классическим долгам (банк, потреб., ипотека) — каскадом, как в классике.
+    // 3.4. Проценты по потреб. долгу и ипотеке — каскадом, как в классике.
     var legacyInterest = 0.0;
-    if (consumerDebt > 0.01 || bankLoan > 0.01 || mortgageDebt > 0.01) {
-      legacyInterest = consumerDebt * c.lendingRate / 100 / 12 + bankLoan * bankRate / 100 / 12 + mortgageDebt * c.mortgageRate / 100 / 12;
+    if (consumerDebt > 0.01 || mortgageDebt > 0.01) {
+      legacyInterest = consumerDebt * c.lendingRate / 100 / 12 + mortgageDebt * c.mortgageRate / 100 / 12;
       if (legacyInterest > 0.01) {
         spend(legacyInterest, reason: 'проценты по кредитам');
         if (unpaidBills > 0.01) _missedThisMonth.add('bills');
       }
+    }
+
+    // 3.5. Кредит банка: аннуитетный платёж по графику (проценты + основной долг).
+    if (bankLoan > 0.01) {
+      final bankInterest = bankLoan * bankRate / 100 / 12;
+      final due = math.min(bankPayment, bankLoan + bankInterest);
+      final paid = _cashPay(due);
+      debtPaid += paid;
+      interestCharged += _applyBankPayment(paid, due);
+      if (paid + 0.01 < due) _missedThisMonth.add('bank');
     }
     final totalInterest = interestCharged + legacyInterest;
 
@@ -2291,27 +2576,31 @@ class GameState {
         ],
       );
     }
-    // Покупатель на бизнес.
-    if (businessValue > 0 && roll < 0.85) {
+    // Покупатель на бизнес (v0.6): предлагают выкупить одно конкретное предприятие.
+    if (businesses.isNotEmpty && roll < 0.85) {
+      final target = businesses[rng.nextInt(businesses.length)];
       final mult = 1.15 + rng.nextDouble() * 0.25;
-      final offer = businessValue * mult;
-      final gain = offer - businessValue;
+      final offer = target.value * mult;
+      final gain = offer - target.value;
       final tax = _gainTax(gain);
       return GameEvent(
         id: 'market_business',
         title: 'Покупатель на ваш бизнес',
-        text: 'Крупная компания готова выкупить бизнес за ${fmtUsd(offer)} (на ${((mult - 1) * 100).round()}% выше вложенного). Налог на прирост ${fmtUsd(tax)}.',
+        text: 'Крупная компания готова выкупить «${target.kind.ruName}» за ${fmtUsd(offer)} '
+            '(на ${((mult - 1) * 100).round()}% выше вложенного ${fmtUsd(target.value)}). Налог на прирост ${fmtUsd(tax)}.',
         choices: [
           EventChoice(
-            'Продать за ${fmtUsd(offer)}',
+            'Продать «${target.kind.ruName}» за ${fmtUsd(offer)}',
             (g) {
-              final t = _gainTax(offer - g.businessValue);
+              final t = _gainTax(offer - target.value);
               g.cash += offer - t;
-              g.businessValue = 0;
+              g.businesses.remove(target);
               g.goodDecisions++;
-              g.log.add(GameLogEntry(g.month, 'Бизнес продан за ${fmtUsd(offer)} (налог ${fmtUsd(t)}).', 'event'));
+              g.log.add(GameLogEntry(g.month,
+                  'Бизнес «${target.kind.ruName}» продан за ${fmtUsd(offer)} (вложено ${fmtUsd(target.value)}, налог ${fmtUsd(t)}).', 'event'));
             },
-            result: 'Бизнес продан за ${fmtUsd(offer)} (налог ${fmtUsd(tax)}).',
+            hint: 'Вложено ${fmtUsd(target.value)} · налог на прирост ${fmtUsd(tax)} · на счёт ${fmtUsd(offer - tax)}',
+            result: 'Бизнес «${target.kind.ruName}» продан за ${fmtUsd(offer)} (налог ${fmtUsd(tax)}).',
           ),
           EventChoice('Оставить себе', (g) {}, result: 'Отказался продавать бизнес.'),
         ],
@@ -2394,24 +2683,29 @@ class GameState {
   GameEvent buildOpportunityCard() {
     final kind = rng.nextInt(businessAvailable ? 4 : 3);
     if (kind == 3 && businessAvailable) {
-      final price = businessPrice * 0.8;
+      final bizKind = BusinessKind.values[rng.nextInt(BusinessKind.values.length)];
+      final full = businessPriceOf(bizKind);
+      final price = full * 0.8;
+      final range = businessMonthlyRange(bizKind, price);
+      final expected = price * businessBaseRatePct(bizKind) / 100 * Balance.businessRampFactor[bizKind.index];
       return GameEvent(
         id: 'opp_business',
         title: 'Готовый бизнес со скидкой',
-        text: 'Продавец уезжает: бизнес за ${fmtUsd(price)} (обычно ${fmtUsd(businessPrice)}). Приносит около ${fmtUsd(price * businessYieldPct / 100 / 12)}/мес (доходность ${businessYieldPct.toStringAsFixed(1)}%, спрос ±${(Balance.businessDemandSigma * 100).round()}%, OPEX ${Balance.businessOpexPct.round()}%/год).',
+        text: 'Продавец уезжает: «${bizKind.ruName}» за ${fmtUsd(price)} вместо ${fmtUsd(full)}. '
+            'Ожидаемая чистая прибыль ≈ ${fmtUsd(expected)}/мес (диапазон ${fmtUsd(range[0])}…${fmtUsd(range[1])}), риск ${bizKind.riskLabel}, '
+            'навык «${bizKind.skill.ruName}». ${bizKind.hint}.',
+        tone: EventTone.positive,
+        concept: 'Покупка готового бизнеса со скидкой',
         choices: [
           EventChoice(
             'Купить бизнес (${fmtUsd(price)})',
             (g) {
-              if (g.cash < price) {
+              if (!g.buyBusinessAt(bizKind, price)) {
                 g.log.add(GameLogEntry(g.month, 'Не хватило денег на бизнес.', 'info'));
-                return;
               }
-              g.cash -= price;
-              g.businessValue += price;
-              g.goodDecisions++;
             },
-            result: 'Куплен бизнес со скидкой.',
+            hint: 'Только наличные · ожидаемая прибыль ≈ ${fmtUsd(expected)}/мес (диапазон ${fmtUsd(range[0])}…${fmtUsd(range[1])}) · риск ${bizKind.riskLabel}',
+            result: 'Куплен бизнес «${bizKind.ruName}» со скидкой.',
           ),
           EventChoice('Пропустить', (g) {}, result: 'Сделка пропущена.'),
         ],
