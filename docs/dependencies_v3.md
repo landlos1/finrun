@@ -189,3 +189,41 @@ flowchart TD
 - **Механики карточек:** `g_raise` — проверка Карьеры против 4 (`skillChance`), успех +5% навсегда, провал — бонус 0.2 оклада, кулдаун 12 мес; `g_grant` — `studyDiscountPct` 50% (ФГ или Карьера ≥ 3) / 25% на одно обучение; `g_dividends` — 0.5% портфеля, при ФГ ≥ 5 реинвестирование; `g_deposit_promo` — +1.5 п.п. на 3 мес., комиссия 0.2% при ФГ < 4, кулдаун 6 мес.; `g_sidejob` — заказ 0.25 оклада (0.4 при навыке ≥ 5); `g_supplier_discount` — `repairDiscountPct` 25% на один ремонт (навык ≥ 3 гарантирует, иначе `skillChance`), `repairBill/consumeRepairDiscount` в счетах ремонта; `g_scam` — шанс потери 35% (<4) / 15% (≥4) / 5% (≥7), 15% наличных и вклада, безопасная проверка; `g_medical/us_medical` — 0.25× базовых расходов; `g_paycut` — −15% на 2 мес., Карьера ≥ 5 → 1 мес., Связи ≥ 6 → подработка 0.3 оклада; `g_stock_drop` — ФГ ≥ 5 «не продавать панически» (без стресса, ФГ +0.1); `g_inflation` — `applyExpenseShock` +2% на 2 мес. (`expenseShockFactor` в `monthlyExpenses`), Дисциплина ≥ 5 → −1% навсегда; `g_breakdown` — 0.2× базовых расходов или простой (`carBrokenMonths = 1` / бизнес −50% на 1 мес.), Инициатива/Дисциплина ≥ 5 — своими силами без простоя; `g_deposit_offer` — проверка лицензии при ФГ ≥ 4, риск с шансом фишинга, успех → промо +2 п.п. на 3 мес.; `g_friend` — 10% оклада (или вдвое меньше), возврат через 1–3 мес. с шансом 70% + 5 п.п./уровень Связей выше 4 (макс. 90%); `g_car_job` — 1 действие, `runTaxi/runCourier(insideEvent: true)`; `g_biz_invest` — 0.5× расходов, успех 40% / 60% при Инициативе ≥ 5, возврат ×2; `g_asset_choice` — 30% крупнейшего ликвидного актива со спредом, ФГ ≥ 5 — сценарии ±15%; `g_credit_offer` — `takeEventLoan` по расчёту `evaluateLoan` без траты действия, Дисциплина ≥ 3 — стресс +3 вместо +6, ФГ ≥ 4.5 — полная переплата.
 - **Баланс и регрессия (этап 9):** 240 партий на политику (12 стран × 2 режима × 10 сидов): «первый вариант» — банкротств 28%, средний балл 20.6, месяцев 20.3; «последний» — 25% / 19.1 / 20.9; «случайный» — 28% / 20.4 / 21.0. Градиент сложности сохраняется: tier 1 — 0% банкротств и 27.2 балла, tier 4 — 62–65% и 12.0–12.1; свобода требует стратегии инвестиций (наивные политики её не достигают). `flutter analyze` — 0, `flutter test` — 138 тестов (`v09_board_cards_test.dart` — 14).
 - **Реестр и документы:** `D95–D120`; 220 констант (`meta.version = 0.9`), `docs/events.md` — 63 карточки, `docs/03_prototype.md` — Обновление 14.
+
+## Версия 1.0 (27.12.2026): ребаланс 12 стран, открытый горизонт, экономический цикл, сделки, 16 карточек
+
+- **Ребаланс стран:** `countries_game.json` (и `countries_data.dart`) — новые `essentialExpenses`,
+  `startingCash` (1.5× расходов), `depositRate`, пересчитанный `savingsRatePct`: CHE 3900/5850/1.75,
+  USA 2500/3750/5.5, JPN 1450/2175/0.5, TUR 620/930/45, EGY 190/285/22, NGA 85/128/22, TKM 135/203/5,
+  VEN 90/135/15, PRK 22/33/0, RUS 640/960/15, IND 250/375/6.5, CHN 590/885/2.0.
+- **Темп и горизонт:** `time.actionsPerMonth = 3`; `time.monthsTarget = 24`, `time.openEnded = 1`
+  (мягкий рубеж), `isTimeUp = !openEnded && month >= monthsTarget`; `finishTime()` — только с 24-го
+  месяца (`quit` в открытом горизонте, `time` в спринте); `finishVoluntary()` — `quit` в любой месяц;
+  UI: баннер 24-го месяца «Подвести итоги / Играть дальше», кнопка «Завершить партию» в «Дневнике»
+  (2 нажатия), финалы «ВЫХОД ПО РЕШЕНИЮ ИГРОКА» / «24 МЕСЯЦА ПОЗАДИ».
+- **Свобода:** единое правило `covered && stableMonths >= time.freedomStableMonths` (3) в классике и
+  expanded; `stableMonths` ведётся в обоих режимах (классика: `overdueMonths == 0`; expanded: без
+  просрочек), просрочка обнуляет; `freedomMonth` фиксирует месяц; `score.weights.time = 0`.
+- **КНДР:** `survivalGoal` (special `survival_goal`): `gold >= monthlyExpenses × time.survivalPillowMonths`
+  и `totalDebt < 1` → `_finish(reason: 'survival')`; `freedomTarget` = подушка в валюте,
+  `freedomProgress` = `gold / freedomTarget`; финал «ЦЕЛЬ — ВЫЖИТЬ».
+- **Экономический цикл (`cycle`, 8 констант):** `cyclePhase = (month ~/ cycle.phaseMonths) % 4`
+  («Рост» → «Пик» → «Спад» → «Дно»), `_tickCycle()` в обеих получках; `cycleStockReturnMult`
+  (×1.4 / ×0.6), `cycleBusinessMult` (×1.2 / ×0.75), `cycleRentMult` (×1.2 на пике), `cycleBuyFactor`
+  (0.75 на дне) — в `rentalMonthlyIncome`, `businessExpectedMonthly`, `_rollBusinessMonth`, `mu` акций,
+  `businessPriceOf`, `homeBuyPrice`, `rentalPrice`; запись в журнал при смене фазы и строка в тикере.
+- **Сделки (`deals`, 12 констант):** `buyHome` (взнос 20%, LTV 0.8, PTI от `effectiveMortgageRate`);
+  `mortgageRateDelta` и карточка `g_mortgage_reset` (комиссия 1% или +1.5 п.п.); `BusinessAsset.investorStake`;
+  `buyBusinessDeal()`, `bestBusinessIndex`, `raiseVenture()` (20% за 18× прибыли), `sellBusiness()`
+  (14×, налог на прирост), `startFlip()` / `_tickFlip()` (дисконт 30%, 6 мес, +18%).
+  `dealsSubletCapShare`, `dealsMortgageTermMonths`, `dealsConsumerLoanTermMonths` — задел.
+- **Ребаланс:** `assets` (дивиденды 4.5%, спреды 2% / 0.5% / 3% / 7% / 10%, вакансия 4%, ремонт 0.8%,
+  потолок бонуса +2 п.п.), `skills` (0.09–0.12 × расходов, карьера +3%), `business` (priceMonths, base,
+  min, max), `expansion.rulesetVersion = 4`. Исправлен `opp_realty` (проверка наличных).
+- **16 карточек (79 всего):** `g_rate_hike`, `g_market_crash`, `g_housing_bubble`, `g_dividend_cut`,
+  `g_expropriation`, `g_key_employee`, `g_lawsuit`, `g_inheritance`, `g_tax_refund`, `g_wedding`,
+  `g_mortgage_reset`, `g_buy_existing_biz`, `g_franchise_offer`, `g_venture_round`, `g_ipo`, `g_flip`
+  (веса 4–10 в `events.cardWeights`).
+- **Реестр и тесты:** `D121–D138`; 244 константы (`meta.version = 1.0`), 238 единиц; `flutter analyze` — 0,
+  `flutter test` — 154 теста (`v10_test.dart` — 16); `docs/events.md` — 79 карточек,
+  `docs/03_prototype.md` — Обновление 15.

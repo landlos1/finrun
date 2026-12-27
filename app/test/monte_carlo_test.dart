@@ -182,7 +182,11 @@ void main() {
     for (final c in kCountries) {
       for (final expanded in [false, true]) {
         // Богатое состояние + состояние без наличных (открывает g_credit_offer).
-        for (final g in [richState(c, expanded: expanded), richState(c, expanded: expanded)..cash = 0]) {
+        for (final g in [
+          richState(c, expanded: expanded),
+          richState(c, expanded: expanded)..cash = 0,
+          richState(c, expanded: expanded)..mortgageDebt = 50000,
+        ]) {
           for (final e in buildEventDeck(g)) {
             expect(e.weight, greaterThan(0), reason: '${e.id}: вес должен быть положительным');
             expect(Balance.eventCardWeights.containsKey(e.id), isTrue, reason: '${e.id}: нет явного веса в balance.json → events.cardWeights');
@@ -192,7 +196,7 @@ void main() {
         }
       }
     }
-    expect(seen.length, 63, reason: 'все 63 карточки каталога (56 + 7 новых v0.9) имеют явный вес');
+    expect(seen.length, 79, reason: 'все 79 карточек каталога (63 v0.9 + 16 v1.0) имеют явный вес');
     expect(Balance.eventCardWeights.keys.toSet(), seen.keys.toSet(), reason: 'в events.cardWeights нет лишних или забытых id');
     for (final tone in EventTone.values) {
       final cards = seen.values.where((e) => e.tone == tone).toList();

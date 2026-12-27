@@ -98,7 +98,7 @@ void main() {
       final g = newGame(byIso('USA'), seed: 1);
       expect(g.runTaxi(), 0);
       expect(g.runCourier(), 0);
-      expect(g.cash, 0 + 1500);
+      expect(g.cash, g.c.startingCash);
       expect(g.actionsLeft, Balance.actionsPerMonth);
       expect(g.log.last.text, contains('нужен автомобиль'));
     });
@@ -249,7 +249,7 @@ void main() {
       expect(g.bankPayment, closeTo(offer.monthlyPayment, 0.01));
       expect(g.bankMonthsLeft, 12);
       expect(g.cash, closeTo(1000 + need - price, 0.01));
-      expect(g.actionsLeft, 0, reason: 'кредит + покупка = 2 действия');
+      expect(g.actionsLeft, Balance.actionsPerMonth - 2, reason: 'кредит + покупка = 2 действия');
       expect(g.log.where((e) => e.text.contains('Кредит в банке')).length, 1);
       expect(g.log.where((e) => e.text.contains('Куплен бизнес «Вендинговые автоматы»')).length, 1);
       expect(quote.applied, isTrue);
@@ -302,7 +302,7 @@ void main() {
       expect(prk.purchaseWithLoan(quote: qPrk, loanAmount: 3000, termMonths: 12), isFalse);
       expect(prk.gold, 0);
       expect(prk.cash, 100);
-      expect(prk.actionsLeft, 2);
+      expect(prk.actionsLeft, Balance.actionsPerMonth);
     });
 
     test('золото в кредит и откат обеих операций при ошибке после оформления кредита', () {
@@ -314,7 +314,7 @@ void main() {
       expect(g.gold, closeTo(390, 0.01));
       expect(g.bankLoan, closeTo(390, 0.01));
       expect(g.cash, closeTo(100 + 390 - 390, 0.01));
-      expect(g.actionsLeft, 0);
+      expect(g.actionsLeft, Balance.actionsPerMonth - 2);
 
       // Искусственная ошибка после выдачи кредита: предложение с 0 шагов не проходит
       // повторную проверку → откатываются и кредит, и действие, и журнал.

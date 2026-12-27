@@ -53,7 +53,7 @@ void main() {
           guard++;
           if (g.boardCard != null) {
             g.resolveBoardCard(0);
-          } else if (g.isTimeUp) {
+          } else if (g.month >= g.monthsTarget) {
             g.finishTime();
           } else {
             g.rollBoardDice();
@@ -122,18 +122,18 @@ void main() {
 
     final scrollable = find.byType(Scrollable).first;
 
-    // Мужчина в Швейцарии: поток +1 800.
-    await tester.scrollUntilVisible(find.text('+1 800'), 240, scrollable: scrollable);
-    expect(find.text('+1 800'), findsOneWidget);
+    // Мужчина в Швейцарии (v1.0): доход 6 200 − расходы 3 900 = поток +2 300.
+    await tester.scrollUntilVisible(find.text('+2 300'), 240, scrollable: scrollable);
+    expect(find.text('+2 300'), findsOneWidget);
 
     // Женщина: доход и расходы масштабируются (×0.94), поток остаётся положительным.
     await tester.scrollUntilVisible(find.text('ЖЕНЩИНА'), -240, scrollable: scrollable);
     await tester.tap(find.text('ЖЕНЩИНА'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('+1 694'), 240, scrollable: scrollable);
+    await tester.scrollUntilVisible(find.text('+2 165'), 240, scrollable: scrollable);
     expect(find.text('5 835'), findsOneWidget);
-    expect(find.text('4 141'), findsOneWidget);
-    expect(find.text('+1 694'), findsOneWidget);
+    expect(find.text('3 671'), findsOneWidget);
+    expect(find.text('+2 165'), findsOneWidget);
 
     // Стартовые навыки: 20 очков, 1 очко = +0.5.
     final plusCareer = find.byKey(const ValueKey('start_plus_career'));

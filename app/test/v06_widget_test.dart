@@ -254,17 +254,17 @@ void main() {
     expect(find.text('КУПИТЬ АКЦИИ'), findsNothing);
     expect(g.stocks, closeTo(unit * 3, 0.01));
     expect(g.cash, closeTo(50000 - unit * 3, 0.01));
-    expect(g.actionsLeft, 1);
+    expect(g.actionsLeft, Balance.actionsPerMonth - 1);
     expect(g.log.last.text, contains('Купил акции'));
 
-    // Продажа: по умолчанию выбран весь портфель, спред 5% один раз.
-    g.actionsLeft = 2;
+    // Продажа: по умолчанию выбран весь портфель, спред saleSpreadStocksPct один раз.
+    g.actionsLeft = Balance.actionsPerMonth;
     final stocks0 = g.stocks;
     final cashBeforeSell = g.cash;
     await pumpHost(tester, g, openLabel: 'OPEN_SELL', open: (ctx, g) => showStockDialog(ctx, g, buy: false));
     expect(find.text('ПРОДАТЬ АКЦИИ'), findsOneWidget);
     expect(find.text('${(stocks0 / unit).ceil()} шт · ${fmtMoney(sym, stocks0)}'), findsOneWidget);
-    expect(find.text('Спред 5%'), findsOneWidget);
+    expect(find.text('Спред ${Balance.saleSpreadStocksPct.toStringAsFixed(0)}%'), findsOneWidget);
     expect(find.textContaining('применяется один раз при продаже'), findsOneWidget);
     expect(find.text('−${fmtMoney(sym, stocks0 * Balance.saleSpreadStocksPct / 100)}'), findsOneWidget);
     expect(find.text(fmtMoney(sym, cashBeforeSell + stocks0 * (1 - Balance.saleSpreadStocksPct / 100))), findsOneWidget);
@@ -274,7 +274,7 @@ void main() {
     expect(g.stocks, closeTo(0, 0.01));
     expect(g.cash, closeTo(cashBeforeSell + stocks0 * (1 - Balance.saleSpreadStocksPct / 100), 0.01));
     expect(g.log.last.text, contains('Продал акции'));
-    expect(g.actionsLeft, 1);
+    expect(g.actionsLeft, Balance.actionsPerMonth - 1);
   });
 
   testWidgets('золото/валюта: выбор суммы, −/+, спред при продаже и блокировка без актива', (tester) async {
@@ -334,7 +334,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(g.stocks, closeTo(unit * 5, 0.01), reason: 'покупка прошла ровно один раз');
     expect(g.cash, closeTo(50000 - unit * 5, 0.01));
-    expect(g.actionsLeft, 1);
+    expect(g.actionsLeft, Balance.actionsPerMonth - 1);
     expect(g.log.where((e) => e.text.contains('Купил акции')).length, 1);
   });
 
@@ -364,7 +364,7 @@ void main() {
     expect(g.businesses.length, 1);
     expect(g.businesses.single.kind, BusinessKind.vending);
     expect(g.cash, closeTo(60000 - vendingPrice, 0.01));
-    expect(g.actionsLeft, 1);
+    expect(g.actionsLeft, Balance.actionsPerMonth - 1);
     expect(find.text('У ВАС: 1'), findsOneWidget);
     expect(g.log.last.text, contains('Куплен бизнес «Вендинговые автоматы»'));
     expect(g.log.last.text, contains('после операционных расходов, до личных налогов'));

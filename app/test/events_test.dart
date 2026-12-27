@@ -564,7 +564,7 @@ void main() {
     g.buyCar();
     expect(g.hasCar, isTrue);
     expect(g.cash, closeTo(20000 - price, 0.01));
-    expect(g.actionsLeft, 1);
+    expect(g.actionsLeft, Balance.actionsPerMonth - 1);
     expect(g.carValue, closeTo(price, 0.01));
     expect(g.toggleInsurance(InsuranceKind.auto), isTrue);
     expect(g.insuranceCount, 1);
@@ -725,7 +725,7 @@ void main() {
       expect(unitMap.contains('cards.$k'), isTrue, reason: 'units: нет единицы для cards.$k');
     }
     expect(unitMap.contains('events.friendReturnNetwork'), isFalse, reason: 'старая константа удалена в v0.9');
-    expect(Balance.eventCardWeights.length, 63, reason: '63 карточки получили явные веса в events.cardWeights');
+    expect(Balance.eventCardWeights.length, 79, reason: '79 карточек (63 + 10 v1.0 + 6 v1.0) имеют явные веса');
     final car = bal['car'] as Map<String, dynamic>;
     expect(Balance.carPriceIncomeMult, (car['priceIncomeMult'] as num).toDouble());
     expect(Balance.carOwnershipCostPct, (car['ownershipCostPct'] as num).toDouble());
@@ -750,7 +750,7 @@ void main() {
 
     final csv = File('../data/dependencies.csv').readAsStringSync().trim().split('\n');
     final ids = csv.skip(1).where((l) => l.trim().isNotEmpty).map((l) => l.split(',').first.trim()).toSet();
-    for (var i = 48; i <= 120; i++) {
+    for (var i = 48; i <= 138; i++) {
       expect(ids, contains('D$i'), reason: 'в реестре нет ребра D$i');
     }
     for (final line in csv.skip(1).where((l) => l.trim().isNotEmpty)) {

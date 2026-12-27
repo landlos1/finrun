@@ -59,6 +59,8 @@ class _GameScreenState extends State<GameScreen> {
   int _animStep = 0;
   int _pendingSteps = 0; // сколько шагов осталось пройти фишке (для пропуска анимации)
   int _tab = 0; // 0 — доска, 1 — рынок, 2 — навыки, 3 — дневник
+  bool _milestoneClosed = false; // баннер «24 месяца позади» закрыт кнопкой «Играть дальше»
+  bool _quitArmed = false; // подтверждение «Завершить партию» (второе нажатие)
   String? _toast;
 
   @override
@@ -326,7 +328,7 @@ class _GameScreenState extends State<GameScreen> {
           const SizedBox(width: 6),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 104),
-            child: FittedBox(fit: BoxFit.scaleDown, child: _medal('МЕСЯЦ ${g.month}/${g.monthsTarget}', bg: InkColors.gold, fg: InkColors.ink)),
+            child: FittedBox(fit: BoxFit.scaleDown, child: _medal(g.openEnded ? 'МЕСЯЦ ${g.month}' : 'МЕСЯЦ ${g.month}/${g.monthsTarget}', bg: InkColors.gold, fg: InkColors.ink)),
           ),
           const SizedBox(width: 6),
           ConstrainedBox(
@@ -784,6 +786,10 @@ class _GameScreenState extends State<GameScreen> {
                     TextSpan(text: '${g.depositRateNow.toStringAsFixed(1)}%', style: mText(9, color: InkColors.red2)),
                     TextSpan(text: ' · КРЕДИТ ', style: kText(9, weight: FontWeight.w800, ls: 0.3, height: 1.2)),
                     TextSpan(text: '${g.c.lendingRate.toStringAsFixed(1)}%', style: mText(9, color: InkColors.red2)),
+                    if (Balance.cycleEnabled != 0) ...[
+                      TextSpan(text: ' · ЦИКЛ ', style: kText(9, weight: FontWeight.w800, ls: 0.3, height: 1.2)),
+                      TextSpan(text: '${g.cyclePhaseName.toUpperCase()} ${g.cycleMonth + 1}/${Balance.cyclePhaseMonths}', style: mText(9, color: InkColors.teal2)),
+                    ],
                   ]),
                 ),
               ),
@@ -802,8 +808,45 @@ class _GameScreenState extends State<GameScreen> {
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
         child: HardButton.gold(
           label: 'ПОДВЕСТИ ИТОГИ',
-          subtitle: '24 МЕСЯЦА ПОЗАДИ',
+          subtitle: '${g.monthsTarget} МЕСЯЦА ПОЗАДИ',
           onPressed: () => _do(() => g.finishTime()),
+        ),
+      );
+    }
+    // Мягкий рубеж открытого горизонта (v1.0): 24-й месяц — подвести итоги или играть дальше.
+    if (g.openEnded && g.month == g.monthsTarget && !_milestoneClosed && !_rolling && !_moving && g.boardCard == null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('${g.monthsTarget} МЕСЯЦА ПОЗАДИ: ПОДВЕСТИ ИТОГИ ИЛИ ИГРАТЬ ДАЛЬШЕ?',
+                textAlign: TextAlign.center, style: kText(9.5, weight: FontWeight.w900, ls: 0.4, height: 1.25)),
+            const SizedBox(height: 5),
+            Row(
+              children: [
+                Expanded(
+                  child: HardButton.red(
+                    label: 'ПОДВЕСТИ ИТОГИ',
+                    fontSize: 13,
+                    letterSpacing: 1.0,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                    onPressed: () => _do(() => g.finishTime()),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: HardButton.gold(
+                    label: 'ИГРАТЬ ДАЛЬШЕ',
+                    fontSize: 13,
+                    letterSpacing: 1.0,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                    onPressed: () => setState(() => _milestoneClosed = true),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       );
     }
@@ -811,12 +854,12 @@ class _GameScreenState extends State<GameScreen> {
     final canRoll = !busy && g.boardCard == null && !g.finished;
     final acts = g.actionsLeft;
     final String sub;
-    if (acts == 2) {
-      sub = '2 ДЕЙСТВИЯ В ЗАПАСЕ';
+    if (acts <= 0) {
+      sub = 'ДЕЙСТВИЯ ЗАКОНЧИЛИСЬ';
     } else if (acts == 1) {
       sub = '1 ДЕЙСТВИЕ В ЗАПАСЕ';
     } else {
-      sub = 'ДЕЙСТВИЯ ЗАКОНЧИЛИСЬ';
+      sub = '$acts ДЕЙСТВИЯ В ЗАПАСЕ';
     }
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -1421,6 +1464,21 @@ class _GameScreenState extends State<GameScreen> {
               const SizedBox(width: 6),
               Expanded(child: _tile('ПОТОК', flowText, valueColor: flow >= 0 ? InkColors.green : InkColors.red2)),
             ],
+          ),
+          const SizedBox(height: 10),
+          HardButton.red(
+            label: _quitArmed ? 'НАЖМИТЕ ЕЩЁ РАЗ: ЗАВЕРШИТЬ ПАРТИЮ' : 'ЗАВЕРШИТЬ ПАРТИЮ',
+            subtitle: _quitArmed ? 'Партия завершится с итогами «выход по решению игрока»' : 'Подвести итоги досрочно (выход по решению игрока)',
+            fontSize: 12,
+            letterSpacing: 1.0,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            onPressed: () {
+              if (_quitArmed) {
+                _do(() => g.finishVoluntary());
+              } else {
+                setState(() => _quitArmed = true);
+              }
+            },
           ),
           const SizedBox(height: 12),
           for (final e in entries)

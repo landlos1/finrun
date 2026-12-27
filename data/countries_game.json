@@ -1,10 +1,11 @@
 {
   "meta": {
     "project": "ФинБег (рабочее название)",
-    "version": "0.1 (аналитика и концепт)",
+    "version": "0.2 (v1.0: ребаланс стартовых параметров)",
     "generatedAt": "2026-12-25",
     "note": "Факты — Всемирный банк (data/wb_latest.json, 2024–2025) и оценки; game-параметры — наша калибровка для игрового баланса, не официальная статистика.",
-    "genderNote": "genderEqualityPct — оценка закрытия гендерного разрыва (WEF Global Gender Gap Index 2024/2025 или экспертная оценка), %"
+    "genderNote": "genderEqualityPct — оценка закрытия гендерного разрыва (WEF Global Gender Gap Index 2024/2025 или экспертная оценка), %",
+    "rebalanceNote": "v1.0 (27.12.2026): essentialExpensesUsd снижены до 56–69% дохода (инвариант 55–65% с допуском), startingCashUsd = 1,5 × essentialExpensesUsd (стартовая подушка 1,5 мес), depositRatePct поднята для CHE/USA/JPN/NGA/CHN (реальная ставка)."
   },
   "tiers": [
     {
@@ -58,14 +59,14 @@
       "priceLevel": 1,
       "start": {
         "netIncomeUsd": 3900,
-        "essentialExpensesUsd": 3150,
-        "startingCashUsd": 1500,
+        "essentialExpensesUsd": 2500,
+        "startingCashUsd": 3750,
         "startingDebtUsd": 0,
-        "savingsRatePct": 19
+        "savingsRatePct": 36
       },
       "macro": {
         "inflationPct": 2.9,
-        "depositRatePct": 4,
+        "depositRatePct": 5.5,
         "lendingRatePct": 12,
         "mortgageRatePct": 6.5,
         "stockReturnPct": 9.5,
@@ -104,14 +105,14 @@
       "priceLevel": 0.69,
       "start": {
         "netIncomeUsd": 2300,
-        "essentialExpensesUsd": 1850,
-        "startingCashUsd": 2000,
+        "essentialExpensesUsd": 1450,
+        "startingCashUsd": 2175,
         "startingDebtUsd": 0,
-        "savingsRatePct": 20
+        "savingsRatePct": 37
       },
       "macro": {
         "inflationPct": 3.2,
-        "depositRatePct": 0.4,
+        "depositRatePct": 0.5,
         "lendingRatePct": 3,
         "mortgageRatePct": 1.8,
         "stockReturnPct": 7.5,
@@ -150,14 +151,14 @@
       "priceLevel": 1.28,
       "start": {
         "netIncomeUsd": 6200,
-        "essentialExpensesUsd": 4400,
-        "startingCashUsd": 4000,
+        "essentialExpensesUsd": 3900,
+        "startingCashUsd": 5850,
         "startingDebtUsd": 0,
-        "savingsRatePct": 29
+        "savingsRatePct": 37
       },
       "macro": {
         "inflationPct": 0.2,
-        "depositRatePct": 0.6,
+        "depositRatePct": 1.75,
         "lendingRatePct": 5.5,
         "mortgageRatePct": 2,
         "stockReturnPct": 8,
@@ -196,14 +197,14 @@
       "priceLevel": 0.48,
       "start": {
         "netIncomeUsd": 950,
-        "essentialExpensesUsd": 650,
-        "startingCashUsd": 1200,
+        "essentialExpensesUsd": 590,
+        "startingCashUsd": 885,
         "startingDebtUsd": 0,
-        "savingsRatePct": 32
+        "savingsRatePct": 38
       },
       "macro": {
         "inflationPct": 0.1,
-        "depositRatePct": 1.5,
+        "depositRatePct": 2.0,
         "lendingRatePct": 4.5,
         "mortgageRatePct": 3.3,
         "stockReturnPct": 5,
@@ -247,10 +248,10 @@
       "priceLevel": 0.37,
       "start": {
         "netIncomeUsd": 1000,
-        "essentialExpensesUsd": 800,
-        "startingCashUsd": 800,
+        "essentialExpensesUsd": 640,
+        "startingCashUsd": 960,
         "startingDebtUsd": 0,
-        "savingsRatePct": 20
+        "savingsRatePct": 36
       },
       "macro": {
         "inflationPct": 8.7,
@@ -298,10 +299,10 @@
       "priceLevel": 0.45,
       "start": {
         "netIncomeUsd": 900,
-        "essentialExpensesUsd": 850,
-        "startingCashUsd": 500,
+        "essentialExpensesUsd": 620,
+        "startingCashUsd": 930,
         "startingDebtUsd": 0,
-        "savingsRatePct": 6
+        "savingsRatePct": 31
       },
       "macro": {
         "inflationPct": 34.9,
@@ -344,10 +345,10 @@
       "priceLevel": 0.23,
       "start": {
         "netIncomeUsd": 420,
-        "essentialExpensesUsd": 330,
-        "startingCashUsd": 300,
+        "essentialExpensesUsd": 250,
+        "startingCashUsd": 375,
         "startingDebtUsd": 0,
-        "savingsRatePct": 21
+        "savingsRatePct": 40
       },
       "macro": {
         "inflationPct": 2.4,
@@ -390,10 +391,10 @@
       "priceLevel": 0.16,
       "start": {
         "netIncomeUsd": 300,
-        "essentialExpensesUsd": 270,
-        "startingCashUsd": 200,
+        "essentialExpensesUsd": 190,
+        "startingCashUsd": 285,
         "startingDebtUsd": 0,
-        "savingsRatePct": 10
+        "savingsRatePct": 37
       },
       "macro": {
         "inflationPct": 14.1,
@@ -436,14 +437,14 @@
       "priceLevel": 0.21,
       "start": {
         "netIncomeUsd": 150,
-        "essentialExpensesUsd": 130,
-        "startingCashUsd": 100,
+        "essentialExpensesUsd": 85,
+        "startingCashUsd": 128,
         "startingDebtUsd": 0,
-        "savingsRatePct": 13
+        "savingsRatePct": 43
       },
       "macro": {
         "inflationPct": 23,
-        "depositRatePct": 16,
+        "depositRatePct": 22,
         "lendingRatePct": 30,
         "mortgageRatePct": 22,
         "stockReturnPct": 20,
@@ -482,10 +483,10 @@
       "priceLevel": 0.45,
       "start": {
         "netIncomeUsd": 230,
-        "essentialExpensesUsd": 205,
-        "startingCashUsd": 400,
+        "essentialExpensesUsd": 135,
+        "startingCashUsd": 203,
         "startingDebtUsd": 0,
-        "savingsRatePct": 11
+        "savingsRatePct": 41
       },
       "macro": {
         "inflationPct": 15,
@@ -528,10 +529,10 @@
       "priceLevel": 0.4,
       "start": {
         "netIncomeUsd": 160,
-        "essentialExpensesUsd": 148,
-        "startingCashUsd": 60,
+        "essentialExpensesUsd": 90,
+        "startingCashUsd": 135,
         "startingDebtUsd": 0,
-        "savingsRatePct": 7
+        "savingsRatePct": 44
       },
       "macro": {
         "inflationPct": 252,
@@ -574,10 +575,10 @@
       "priceLevel": 0.15,
       "start": {
         "netIncomeUsd": 35,
-        "essentialExpensesUsd": 32,
-        "startingCashUsd": 10,
+        "essentialExpensesUsd": 22,
+        "startingCashUsd": 33,
         "startingDebtUsd": 0,
-        "savingsRatePct": 9,
+        "savingsRatePct": 37,
         "note": "оценка: официальный доход символический, реальная жизнь — серый рынок и помощь семьи"
       },
       "macro": {

@@ -308,7 +308,7 @@ class _CharacterScreenState extends State<CharacterScreen> {
                               const SizedBox(height: 3),
                               Text(
                                 'Классика включена по умолчанию. С флагом: рейтинг, карта, МФО, конверты, страховки, '
-                                'автоправила, подписки и вкладка «Отчёт» (v${Balance.rulesetVersion}).',
+                                'автоправила, подписки и вкладка «Отчёт».',
                                 style: kText(9.5, weight: FontWeight.w700, color: const Color(0xFF6B5C3E), height: 1.35),
                               ),
                             ],

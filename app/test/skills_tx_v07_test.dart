@@ -124,14 +124,14 @@ void main() {
       // Предпросмотр состояние не меняет.
       expect(g.cash, 50000);
       expect(g.stocks, 0);
-      expect(g.actionsLeft, 2);
+      expect(g.actionsLeft, Balance.actionsPerMonth);
 
       final logBefore = g.log.length;
       expect(g.confirmTrade(q), isTrue);
       expect(q.applied, isTrue);
       expect(g.cash, closeTo(q.cashAfter, 0.01));
       expect(g.stocks, closeTo(q.assetAfter, 0.01));
-      expect(g.actionsLeft, 1);
+      expect(g.actionsLeft, Balance.actionsPerMonth - 1);
       expect(g.log.length, logBefore + 1, reason: 'одна запись в журнал на сделку');
       expect(g.log.last.text, contains('Купил акции'));
 
@@ -141,7 +141,7 @@ void main() {
       expect(g.confirmTrade(q), isFalse);
       expect(g.cash, cashAfter);
       expect(g.stocks, stocksAfter);
-      expect(g.actionsLeft, 1);
+      expect(g.actionsLeft, Balance.actionsPerMonth - 1);
       expect(g.log.length, logBefore + 1, reason: 'повторный confirm ничего не пишет и не списывает');
 
       // Продажа: сумма = min(портфель, steps × цена), спред 5% один раз.
@@ -170,7 +170,7 @@ void main() {
       expect(zero.blockReason, contains('Выберите количество'));
       expect(g.confirmTrade(zero), isFalse);
       expect(g.cash, 50000);
-      expect(g.actionsLeft, 2);
+      expect(g.actionsLeft, Balance.actionsPerMonth);
       expect(g.log.last.text, contains('Сделка не проведена'));
 
       // Недостаточно наличных.
@@ -180,7 +180,7 @@ void main() {
       expect(poor.blockReason, contains('Недостаточно наличных'));
       expect(g.confirmTrade(poor), isFalse);
       expect(g.cash, 100);
-      expect(g.actionsLeft, 2);
+      expect(g.actionsLeft, Balance.actionsPerMonth);
 
       // Нет действий.
       g.cash = 50000;
@@ -214,7 +214,7 @@ void main() {
       expect(gg.confirmTrade(gBuy), isTrue);
       expect(gg.gold, closeTo(step * 2, 0.01));
       expect(gg.cash, closeTo(50000 - step * 2, 0.01));
-      expect(gg.actionsLeft, 1);
+      expect(gg.actionsLeft, Balance.actionsPerMonth - 1);
       expect(gg.confirmTrade(gBuy), isFalse, reason: 'повторное подтверждение покупки золота отклонено');
       expect(gg.gold, closeTo(step * 2, 0.01));
 
@@ -253,14 +253,14 @@ void main() {
       expect(g.businesses.length, 1);
       expect(g.businesses.single.kind, BusinessKind.vending);
       expect(g.cash, closeTo(100000 - price, 0.01));
-      expect(g.actionsLeft, 1);
+      expect(g.actionsLeft, Balance.actionsPerMonth - 1);
       expect(g.log.length, logBefore + 1);
       expect(q.applied, isTrue);
 
       // Повторное подтверждение того же предложения — нельзя (в т. ч. двойной клик).
       expect(g.confirmTrade(q), isFalse);
       expect(g.businesses.length, 1);
-      expect(g.actionsLeft, 1);
+      expect(g.actionsLeft, Balance.actionsPerMonth - 1);
       expect(g.log.length, logBefore + 1);
 
       // Не хватает наличных: причина и отказ без списаний.
@@ -271,7 +271,7 @@ void main() {
       expect(g2.confirmTrade(poor), isFalse);
       expect(g2.businesses, isEmpty);
       expect(g2.cash, 100);
-      expect(g2.actionsLeft, 2);
+      expect(g2.actionsLeft, Balance.actionsPerMonth);
       expect(g2.log.last.text, contains('Сделка не проведена'));
 
       // КНДР: частный бизнес недоступен.

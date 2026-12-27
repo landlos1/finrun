@@ -93,7 +93,7 @@ class _HomePageState extends State<HomePage> {
             margin: const EdgeInsets.only(top: 4),
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
             decoration: BoxDecoration(color: InkColors.ink, borderRadius: BorderRadius.circular(4)),
-            child: Text('v${Balance.rulesetVersion / 10}', style: mText(10, color: InkColors.gold, ls: 1)),
+            child: Text('v${Balance.appVersion}', style: mText(10, color: InkColors.gold, ls: 1)),
           ),
         ],
       ),

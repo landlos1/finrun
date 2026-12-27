@@ -15,13 +15,27 @@ class ResultView extends StatelessWidget {
   Widget build(BuildContext context) {
     final win = g.freedom;
     final bankrupt = g.bankrupt;
+    final survival = g.finishReason == 'survival';
+    final quit = g.finishReason == 'quit';
     final sym = g.c.symbol;
-    final title = win ? 'ФИНАНСОВАЯ\nСВОБОДА' : (bankrupt ? 'БАНКРОТСТВО' : '24 МЕСЯЦА\nПОЗАДИ');
+    final title = win
+        ? (survival ? 'ЦЕЛЬ —\nВЫЖИТЬ' : 'ФИНАНСОВАЯ\nСВОБОДА')
+        : (bankrupt
+            ? 'БАНКРОТСТВО'
+            : quit
+                ? 'ВЫХОД ПО\nРЕШЕНИЮ ИГРОКА'
+                : '${g.monthsTarget} МЕСЯЦА\nПОЗАДИ');
+    final reached = g.freedomMonth > 0 ? g.freedomMonth : g.month;
+    final String? subtitle = win
+        ? (survival ? 'ПОДУШКА В ВАЛЮТЕ НА $reached-М МЕСЯЦЕ' : 'СВОБОДА НА $reached-М МЕСЯЦЕ')
+        : (quit ? 'ПАРТИЯ ЗАВЕРШЕНА ВАМИ НА ${g.month}-М МЕСЯЦЕ' : null);
     final startNet = g.c.netIncome * g.genderIncomeFactor;
     final incomeRatio = startNet > 0 ? g.monthlyIncome / startNet : 1.0;
     final pillow = g.pillowMonths;
     final debtZero = g.totalDebt < 1.0;
-    final goalLabel = win ? 'ЦЕЛЬ\nДОСТИГНУТА' : (bankrupt ? 'БАНКРОТ\nСТВО' : 'НЕ ДОШЁЛ\nДО ЦЕЛИ');
+    final goalLabel = win
+        ? 'ЦЕЛЬ\nДОСТИГНУТА'
+        : (bankrupt ? 'БАНКРОТ\nСТВО' : (quit ? 'ВЫХОД\nПО РЕШЕНИЮ' : 'НЕ ДОШЁЛ\nДО ЦЕЛИ'));
 
     return Column(
       children: [
@@ -52,6 +66,10 @@ class ResultView extends StatelessWidget {
                     style: rText(30, height: 1.0, ls: 0.5, shadows: [Shadow(color: InkColors.gold.withValues(alpha: 0.9), offset: const Offset(2, 2))]),
                   ),
                 ),
+                if (subtitle != null) ...[
+                  const SizedBox(height: 5),
+                  Text(subtitle, textAlign: TextAlign.center, style: rText(11, color: InkColors.red2, ls: 1.2)),
+                ],
                 const SizedBox(height: 10),
                 Center(child: ScoreRing(score: g.score)),
                 const SizedBox(height: 10),
@@ -157,17 +175,29 @@ class ResultView extends StatelessWidget {
   List<String> _summary(String sym, bool win, bool bankrupt) {
     final lines = <String>[];
     final diff = g.freedomTarget - g.passiveIncome;
+    final pct = (g.freedomProgress * 100).round();
+    final survival = g.finishReason == 'survival';
+    final quit = g.finishReason == 'quit';
     if (win) {
-      lines.add(g.expanded
-          ? 'Пассивный доход ${fmtMoneySp(sym, g.passiveIncome)}/мес покрывает обязательные расходы и платежи ${fmtMoneySp(sym, g.freedomTarget)}/мес (${g.stableMonths} мес. без просрочек) — ты вышел из крысиных бегов.'
-          : 'Пассивный доход ${fmtMoneySp(sym, g.passiveIncome)}/мес покрывает расходы ${fmtMoneySp(sym, g.monthlyExpenses)}/мес — ты вышел из крысиных бегов.');
+      if (survival) {
+        lines.add('Цель «выжить» выполнена на ${g.freedomMonth}-м месяце: подушка в валюте ${fmtMoneySp(sym, g.gold)} ≥ ${Balance.survivalPillowMonths} мес. расходов (${fmtMoneySp(sym, g.freedomTarget)}) и нет долгов — ты выстоял.');
+      } else {
+        lines.add(g.expanded
+            ? 'Пассивный доход ${fmtMoneySp(sym, g.passiveIncome)}/мес покрывает обязательные расходы и платежи ${fmtMoneySp(sym, g.freedomTarget)}/мес (${g.stableMonths} мес. без просрочек) — финансовая свобода на ${g.freedomMonth}-м месяце.'
+            : 'Пассивный доход ${fmtMoneySp(sym, g.passiveIncome)}/мес покрывает расходы ${fmtMoneySp(sym, g.monthlyExpenses)}/мес (${g.stableMonths} мес. без просрочек) — финансовая свобода на ${g.freedomMonth}-м месяце.');
+      }
     } else if (bankrupt) {
       lines.add(g.finishReason == 'bankrupt_overdue'
           ? 'Банкротство: две просрочки обязательных платежей подряд. Подушка 3–6 месяцев спасает от такого.'
           : 'Банкротство: долг (потреб. + банк) превысил ${Balance.bankruptcyDebtToIncome.round()} годовых доходов.');
+    } else if (quit) {
+      lines.add(survival
+          ? 'Выход по решению игрока на ${g.month}-м месяце: цель «выжить» выполнена на $pct% (валютная подушка ${fmtMoneySp(sym, g.gold)} против ${fmtMoneySp(sym, g.freedomTarget)}).'
+          : 'Выход по решению игрока на ${g.month}-м месяце: свобода $pct% (пассивный доход ${fmtMoneySp(sym, g.passiveIncome)}/мес против ${fmtMoneySp(sym, g.freedomTarget)}/мес, не хватило ${fmtMoneySp(sym, diff)}).');
     } else {
-      final pct = g.freedomTarget <= 0 ? 0 : (g.freedomProgress * 100).round();
-      lines.add('Свобода $pct%: пассивный доход ${fmtMoneySp(sym, g.passiveIncome)}/мес против обязательных расходов и платежей ${fmtMoneySp(sym, g.freedomTarget)}/мес (не хватило ${fmtMoneySp(sym, diff)}).');
+      lines.add(survival
+          ? 'Цель «выжить» $pct%: валютная подушка ${fmtMoneySp(sym, g.gold)} против ${fmtMoneySp(sym, g.freedomTarget)} (${Balance.survivalPillowMonths} мес. расходов).'
+          : 'Свобода $pct%: пассивный доход ${fmtMoneySp(sym, g.passiveIncome)}/мес против обязательных расходов и платежей ${fmtMoneySp(sym, g.freedomTarget)}/мес (не хватило ${fmtMoneySp(sym, diff)}).');
     }
     if (g.expanded) {
       lines.add('Расширенные финансы: рейтинг ${g.creditRating.round()}/100 · просрочек ${g.arrearsMonthsTotal} мес. · конверты ${fmtMoneySp(sym, g.reservedTotal)} · долги по карте/МФО/счетам ${fmtMoneySp(sym, g.financePlusDebt)}.');

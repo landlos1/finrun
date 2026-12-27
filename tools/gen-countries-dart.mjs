@@ -1,7 +1,10 @@
 // Генерирует lib/data/countries_data.dart из data/countries_game.json
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const src = JSON.parse(fs.readFileSync('D:/dev/finrun/data/countries_game.json', 'utf8'));
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const src = JSON.parse(fs.readFileSync(path.join(root, 'data/countries_game.json'), 'utf8'));
 const order = ['CHE', 'USA', 'JPN', 'CHN', 'RUS', 'TUR', 'IND', 'EGY', 'NGA', 'TKM', 'VEN', 'PRK'];
 const q = (s) => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\$/g, '\\$').replace(/\n/g, ' ') + "'";
 const n = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
@@ -76,5 +79,5 @@ for (const iso of order) {
 `;
 }
 out += '];\n\nconst List<String> kTierNames = [\'Лёгкий\', \'Средний\', \'Сложный\', \'Экстрим\'];\nconst List<String> kTierSubtitles = [\n  \'Высокий доход, сильные институты\',\n  \'Догоняющие экономики: возможности и волатильность\',\n  \'Низкий доход, слабая соцзащита, высокие риски\',\n  \'Изоляция, гиперинфляция, тотальный контроль\',\n];\n';
-fs.writeFileSync('D:/dev/finrun/app/lib/data/countries_data.dart', out);
+fs.writeFileSync(path.join(root, 'app/lib/data/countries_data.dart'), out);
 console.log('written', out.length, 'chars');

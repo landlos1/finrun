@@ -30,7 +30,7 @@ void main() {
     await tester.tap(find.text('ОТЧЁТ'));
     await tester.pumpAndSettle();
     expect(find.text('ФИНАНСОВЫЙ ОТЧЁТ'), findsOneWidget);
-    expect(find.text('ДЕЙСТВИЯ 2/2'), findsOneWidget);
+    expect(find.text('ДЕЙСТВИЯ 3/3'), findsOneWidget);
 
     // Конверт «Подушка»: 10% оклада (620 ₣) из наличных, бесплатно.
     final stash = find.textContaining('ПОДУШКА · ');
@@ -47,7 +47,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(rest.first);
     await tester.pumpAndSettle();
-    expect(find.textContaining('ДЕЙСТВИЯ 1/2'), findsOneWidget);
+    expect(find.textContaining('ДЕЙСТВИЯ 2/3'), findsOneWidget);
 
     // Страховка «Здоровье»: первый взнос 1% оклада (62 ₣) списывается сразу.
     final health = find.text('ЗДОРОВЬЕ');

@@ -53,8 +53,8 @@ const List<Country> kCountries = [
   Country(
     iso: 'CHE', name: 'Швейцария', tier: 1, difficulty: 1.9,
     currency: 'CHF', symbol: '₣', priceLevel: 1.28, genderEquality: 79.0,
-    netIncome: 6200.0, essentialExpenses: 4400.0, startingCash: 4000.0, startingDebt: 0.0,
-    inflation: 0.2, depositRate: 0.6, lendingRate: 5.5, mortgageRate: 2.0,
+    netIncome: 6200.0, essentialExpenses: 3900.0, startingCash: 5850.0, startingDebt: 0.0,
+    inflation: 0.2, depositRate: 1.75, lendingRate: 5.5, mortgageRate: 2.0,
     stockReturn: 8.0, stockVolatility: 15.0, realEstateYield: 3.0,
     fxRisk: 5.0, taxRate: 14.0, financeAccess: 98,
     stockMarket: true, realEstate: true, blackMarket: false, capitalControls: false,
@@ -63,8 +63,8 @@ const List<Country> kCountries = [
   Country(
     iso: 'USA', name: 'США', tier: 1, difficulty: 2.7,
     currency: 'USD', symbol: '\$', priceLevel: 1, genderEquality: 75.0,
-    netIncome: 3900.0, essentialExpenses: 3150.0, startingCash: 1500.0, startingDebt: 0.0,
-    inflation: 2.9, depositRate: 4.0, lendingRate: 12.0, mortgageRate: 6.5,
+    netIncome: 3900.0, essentialExpenses: 2500.0, startingCash: 3750.0, startingDebt: 0.0,
+    inflation: 2.9, depositRate: 5.5, lendingRate: 12.0, mortgageRate: 6.5,
     stockReturn: 9.5, stockVolatility: 16.0, realEstateYield: 4.5,
     fxRisk: 2.0, taxRate: 22.0, financeAccess: 97,
     stockMarket: true, realEstate: true, blackMarket: false, capitalControls: false,
@@ -73,8 +73,8 @@ const List<Country> kCountries = [
   Country(
     iso: 'JPN', name: 'Япония', tier: 1, difficulty: 2.8,
     currency: 'JPY', symbol: '¥', priceLevel: 0.69, genderEquality: 66.0,
-    netIncome: 2300.0, essentialExpenses: 1850.0, startingCash: 2000.0, startingDebt: 0.0,
-    inflation: 3.2, depositRate: 0.4, lendingRate: 3.0, mortgageRate: 1.8,
+    netIncome: 2300.0, essentialExpenses: 1450.0, startingCash: 2175.0, startingDebt: 0.0,
+    inflation: 3.2, depositRate: 0.5, lendingRate: 3.0, mortgageRate: 1.8,
     stockReturn: 7.5, stockVolatility: 18.0, realEstateYield: 4.0,
     fxRisk: 15.0, taxRate: 20.0, financeAccess: 99,
     stockMarket: true, realEstate: true, blackMarket: false, capitalControls: false,
@@ -83,8 +83,8 @@ const List<Country> kCountries = [
   Country(
     iso: 'CHN', name: 'Китай', tier: 2, difficulty: 3.7,
     currency: 'CNY', symbol: '¥', priceLevel: 0.48, genderEquality: 68.0,
-    netIncome: 950.0, essentialExpenses: 650.0, startingCash: 1200.0, startingDebt: 0.0,
-    inflation: 0.1, depositRate: 1.5, lendingRate: 4.5, mortgageRate: 3.3,
+    netIncome: 950.0, essentialExpenses: 590.0, startingCash: 885.0, startingDebt: 0.0,
+    inflation: 0.1, depositRate: 2.0, lendingRate: 4.5, mortgageRate: 3.3,
     stockReturn: 5.0, stockVolatility: 25.0, realEstateYield: 2.0,
     fxRisk: 8.0, taxRate: 10.0, financeAccess: 89,
     stockMarket: true, realEstate: true, blackMarket: false, capitalControls: true,
@@ -93,7 +93,7 @@ const List<Country> kCountries = [
   Country(
     iso: 'RUS', name: 'Россия', tier: 2, difficulty: 4.4,
     currency: 'RUB', symbol: '₽', priceLevel: 0.37, genderEquality: 72.0,
-    netIncome: 1000.0, essentialExpenses: 800.0, startingCash: 800.0, startingDebt: 0.0,
+    netIncome: 1000.0, essentialExpenses: 640.0, startingCash: 960.0, startingDebt: 0.0,
     inflation: 8.7, depositRate: 15.0, lendingRate: 25.0, mortgageRate: 20.0,
     stockReturn: 12.0, stockVolatility: 30.0, realEstateYield: 5.5,
     fxRisk: 30.0, taxRate: 15.0, financeAccess: 79,
@@ -103,7 +103,7 @@ const List<Country> kCountries = [
   Country(
     iso: 'TUR', name: 'Турция', tier: 2, difficulty: 4.7,
     currency: 'TRY', symbol: '₺', priceLevel: 0.45, genderEquality: 64.0,
-    netIncome: 900.0, essentialExpenses: 850.0, startingCash: 500.0, startingDebt: 0.0,
+    netIncome: 900.0, essentialExpenses: 620.0, startingCash: 930.0, startingDebt: 0.0,
     inflation: 34.9, depositRate: 45.0, lendingRate: 45.0, mortgageRate: 40.0,
     stockReturn: 25.0, stockVolatility: 35.0, realEstateYield: 4.0,
     fxRisk: 55.0, taxRate: 20.0, financeAccess: 82,
@@ -113,7 +113,7 @@ const List<Country> kCountries = [
   Country(
     iso: 'IND', name: 'Индия', tier: 3, difficulty: 4.8,
     currency: 'INR', symbol: '₹', priceLevel: 0.23, genderEquality: 64.0,
-    netIncome: 420.0, essentialExpenses: 330.0, startingCash: 300.0, startingDebt: 0.0,
+    netIncome: 420.0, essentialExpenses: 250.0, startingCash: 375.0, startingDebt: 0.0,
     inflation: 2.4, depositRate: 6.5, lendingRate: 11.0, mortgageRate: 8.5,
     stockReturn: 11.0, stockVolatility: 22.0, realEstateYield: 3.2,
     fxRisk: 18.0, taxRate: 10.0, financeAccess: 89,
@@ -123,7 +123,7 @@ const List<Country> kCountries = [
   Country(
     iso: 'EGY', name: 'Египет', tier: 3, difficulty: 5.6,
     currency: 'EGP', symbol: 'E£', priceLevel: 0.16, genderEquality: 62.0,
-    netIncome: 300.0, essentialExpenses: 270.0, startingCash: 200.0, startingDebt: 0.0,
+    netIncome: 300.0, essentialExpenses: 190.0, startingCash: 285.0, startingDebt: 0.0,
     inflation: 14.1, depositRate: 22.0, lendingRate: 25.0, mortgageRate: 25.0,
     stockReturn: 18.0, stockVolatility: 30.0, realEstateYield: 5.0,
     fxRisk: 45.0, taxRate: 15.0, financeAccess: 43,
@@ -133,8 +133,8 @@ const List<Country> kCountries = [
   Country(
     iso: 'NGA', name: 'Нигерия', tier: 3, difficulty: 6.9,
     currency: 'NGN', symbol: '₦', priceLevel: 0.21, genderEquality: 60.0,
-    netIncome: 150.0, essentialExpenses: 130.0, startingCash: 100.0, startingDebt: 0.0,
-    inflation: 23.0, depositRate: 16.0, lendingRate: 30.0, mortgageRate: 22.0,
+    netIncome: 150.0, essentialExpenses: 85.0, startingCash: 128.0, startingDebt: 0.0,
+    inflation: 23.0, depositRate: 22.0, lendingRate: 30.0, mortgageRate: 22.0,
     stockReturn: 20.0, stockVolatility: 35.0, realEstateYield: 6.0,
     fxRisk: 60.0, taxRate: 10.0, financeAccess: 63,
     stockMarket: true, realEstate: true, blackMarket: true, capitalControls: false,
@@ -143,7 +143,7 @@ const List<Country> kCountries = [
   Country(
     iso: 'TKM', name: 'Туркменистан', tier: 4, difficulty: 7.4,
     currency: 'TMT', symbol: 'm', priceLevel: 0.45, genderEquality: 63.0,
-    netIncome: 230.0, essentialExpenses: 205.0, startingCash: 400.0, startingDebt: 0.0,
+    netIncome: 230.0, essentialExpenses: 135.0, startingCash: 203.0, startingDebt: 0.0,
     inflation: 15.0, depositRate: 5.0, lendingRate: 15.0, mortgageRate: 10.0,
     stockReturn: 0.0, stockVolatility: 0.0, realEstateYield: 4.0,
     fxRisk: 60.0, taxRate: 10.0, financeAccess: 41,
@@ -153,7 +153,7 @@ const List<Country> kCountries = [
   Country(
     iso: 'VEN', name: 'Венесуэла', tier: 4, difficulty: 7.9,
     currency: 'VES', symbol: 'Bs', priceLevel: 0.4, genderEquality: 70.0,
-    netIncome: 160.0, essentialExpenses: 148.0, startingCash: 60.0, startingDebt: 0.0,
+    netIncome: 160.0, essentialExpenses: 90.0, startingCash: 135.0, startingDebt: 0.0,
     inflation: 252.0, depositRate: 15.0, lendingRate: 25.0, mortgageRate: 20.0,
     stockReturn: 0.0, stockVolatility: 0.0, realEstateYield: 5.0,
     fxRisk: 70.0, taxRate: 10.0, financeAccess: 87,
@@ -163,7 +163,7 @@ const List<Country> kCountries = [
   Country(
     iso: 'PRK', name: 'Северная Корея', tier: 4, difficulty: 10,
     currency: 'KPW', symbol: '₩', priceLevel: 0.15, genderEquality: 64.0,
-    netIncome: 35.0, essentialExpenses: 32.0, startingCash: 10.0, startingDebt: 0.0,
+    netIncome: 35.0, essentialExpenses: 22.0, startingCash: 33.0, startingDebt: 0.0,
     inflation: 25.0, depositRate: 0.0, lendingRate: 0.0, mortgageRate: 0.0,
     stockReturn: 0.0, stockVolatility: 0.0, realEstateYield: 0.0,
     fxRisk: 30.0, taxRate: 0.0, financeAccess: 5,

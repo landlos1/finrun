@@ -61,15 +61,17 @@ void main() {
 
       g.buyBusiness(digital);
       expect(g.businesses.length, 1);
-      expect(g.businessExpectedMonthly(g.businesses.single), closeTo(expEarly, 0.01), reason: 'запуск: 35% прибыли');
+      expect(g.businessExpectedMonthly(g.businesses.single), closeTo(expEarly * g.cycleBusinessMult, 0.01), reason: 'запуск: 35% прибыли × цикл');
       expect(g.businessMonthlyRange(digital, dPrice, monthsOwned: 2)[0],
           closeTo(dPrice * Balance.businessMinMonthlyPct[digital.index] / 100, 0.01));
 
       // Навык вида (Инициативность) повышает ставку прибыли.
       g.skills[Skill.initiative] = 5.0;
-      expect(g.businessBaseRatePct(digital), closeTo(8.0 + 0.28 * 5, 1e-9));
+      final dRate5 = (Balance.businessBaseMonthlyPct[digital.index] + Balance.businessSkillBonusPct[digital.index] * 5)
+          .clamp(Balance.businessMinMonthlyPct[digital.index], Balance.businessMaxMonthlyPct[digital.index]).toDouble();
+      expect(g.businessBaseRatePct(digital), closeTo(dRate5, 1e-9));
       expect(g.businessExpectedMonthly(g.businesses.single),
-          closeTo(dPrice * (8.0 + 0.28 * 5) / 100 * 0.35, 0.01));
+          closeTo(dPrice * dRate5 / 100 * Balance.businessRampFactor[digital.index] * g.cycleBusinessMult, 0.01));
 
       // Прибыль уже после операционных расходов: расходы месяца от бизнеса не растут.
       final exp0 = g.monthlyExpenses;
@@ -99,21 +101,22 @@ void main() {
       // Месяц 1: запуск (×0.35), счётчик месяцев = 1.
       advanceMonth(g);
       expect(b.monthsOwned, 1);
+      final cyc = g.cycleBusinessMult;
       expect(g.lastBusinessIncome,
-          inInclusiveRange(price * Balance.businessMinMonthlyPct[b.kind.index] / 100 * 0.35, price * Balance.businessMaxMonthlyPct[b.kind.index] / 100 * 0.35));
-      expect(g.lastBusinessExpected, closeTo(price * rate / 100 * 0.35, 0.01));
+          inInclusiveRange(price * Balance.businessMinMonthlyPct[b.kind.index] / 100 * 0.35 * cyc, price * Balance.businessMaxMonthlyPct[b.kind.index] / 100 * 0.35 * cyc));
+      expect(g.lastBusinessExpected, closeTo(price * rate / 100 * 0.35 * cyc, 0.01));
 
       // Месяц 2: ещё запуск (monthsOwned был 1 < 2), после получки — 2.
       advanceMonth(g);
       expect(b.monthsOwned, 2);
-      expect(g.lastBusinessExpected, closeTo(price * rate / 100 * 0.35, 0.01), reason: 'второй месяц ещё этап запуска');
-      expect(g.lastBusinessIncome, lessThanOrEqualTo(price * Balance.businessMaxMonthlyPct[b.kind.index] / 100 * 0.35 + 0.01));
+      expect(g.lastBusinessExpected, closeTo(price * rate / 100 * 0.35 * g.cycleBusinessMult, 0.01), reason: 'второй месяц ещё этап запуска');
+      expect(g.lastBusinessIncome, lessThanOrEqualTo(price * Balance.businessMaxMonthlyPct[b.kind.index] / 100 * 0.35 * g.cycleBusinessMult + 0.01));
 
-      // Месяц 3: полная прибыль.
+      // Месяц 3: полная прибыль (с множителем цикла).
       advanceMonth(g);
-      expect(g.lastBusinessExpected, closeTo(price * rate / 100, 0.01));
-      expect(g.businessExpectedMonthly(b), closeTo(price * rate / 100, 0.01));
-      expect(g.lastBusinessIncome, inInclusiveRange(price * Balance.businessMinMonthlyPct[b.kind.index] / 100, price * Balance.businessMaxMonthlyPct[b.kind.index] / 100 + 0.01));
+      expect(g.lastBusinessExpected, closeTo(price * rate / 100 * g.cycleBusinessMult, 0.01));
+      expect(g.businessExpectedMonthly(b), closeTo(price * rate / 100 * g.cycleBusinessMult, 0.01));
+      expect(g.lastBusinessIncome, inInclusiveRange(price * Balance.businessMinMonthlyPct[b.kind.index] / 100 * g.cycleBusinessMult, price * Balance.businessMaxMonthlyPct[b.kind.index] / 100 * g.cycleBusinessMult + 0.01));
       expect(g.businessMonthlyRange(BusinessKind.digital, price, monthsOwned: 2)[0],
           closeTo(price * Balance.businessMinMonthlyPct[BusinessKind.digital.index] / 100, 0.01));
     });
@@ -136,7 +139,7 @@ void main() {
       expect(b.boostMonths, 1);
       expect(b.boostPct, 0.5);
       expect(g.lastBusinessIncome, inInclusiveRange(price * Balance.businessMinMonthlyPct[b.kind.index] / 100 * 1.5, price * Balance.businessMaxMonthlyPct[b.kind.index] / 100 * 1.5 + 0.01));
-      expect(g.lastBusinessIncome, greaterThanOrEqualTo(price * 0.045 * 1.5 - 0.01));
+      expect(g.lastBusinessIncome, greaterThanOrEqualTo(price * Balance.businessMinMonthlyPct[b.kind.index] / 100 * 1.5 * g.cycleBusinessMult - 0.01));
       expect(g.lastBusinessExpected, greaterThanOrEqualTo(base * 1.5 - 0.01));
 
       // Месяц 2: последний месяц буста.
@@ -670,7 +673,7 @@ void main() {
       expect(g.bankPayment, lessThan(pay0));
       expect(g.bankPayment, closeTo(annuityPayment(amount - half, g.bankRate, 24), 0.01));
       expect(g.cash, closeTo(cash0 - half, 0.01));
-      expect(g.actionsLeft, 0, reason: 'кредит и частичное погашение — по 1 действию');
+      expect(g.actionsLeft, Balance.actionsPerMonth - 2, reason: 'кредит и частичное погашение — по 1 действию');
       expect(g.log.any((e) => e.text.contains('Погасил долг')), isTrue);
 
       // Полное досрочное погашение остатка закрывает кредит (в следующем действии).

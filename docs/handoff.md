@@ -1,53 +1,101 @@
-# Передача проекта «ФинБег» (v0.9, 27.12.2026)
+# Передача проекта «ФинБег» (v1.0, 27.12.2026)
 
-Игра про финансовую грамотность на Flutter (Web + Android): 12 стран, 24 месяца, 2 действия в месяц,
-2 режима — классика (по умолчанию) и «Расширенные финансы» (флаг на экране персонажа).
+Игра про финансовую грамотность на Flutter (Web + Android): 12 стран, 24 месяца — мягкий рубеж
+(можно играть дальше), 3 действия в месяц, 2 режима — классика (по умолчанию) и «Расширенные
+финансы» (флаг на экране персонажа).
 
-**Состояние:** v0.9 — реализованы все 9 этапов системного дизайна §13 (ТЗ:
-`docs/design/finbeg_system_design_1798283458.docx`). `flutter analyze` — 0, `flutter test` — 138/138,
-`node ../tools/gen-balance.mjs --check` — OK (220 констант). Публичная веб-версия:
-https://landlos1.github.io/finrun/ (этот репозиторий, ветка `main`: в корне статика Pages, рядом
-исходники `app/`, `data/`, `docs/`, `tools/`).
+**Состояние:** v1.0 — ребаланс 12 стран, открытый горизонт, единое правило свободы (3 стабильных
+месяца), цель «выжить» для КНДР, экономический цикл, сделки (венчур, продажа бизнеса, франшиза,
+флип, ипотека 80% LTV, рефинансирование), 16 новых карточек (всего 79), пиксель-арт иконка,
+release-подпись, материалы RuStore. `flutter analyze` — 0, `flutter test` — 154/154,
+`node tools/gen-balance.mjs --check` — OK (244 константы). Публичная веб-версия:
+https://landlos1.github.io/finrun/ (репозиторий `github.com/landlos1/finrun`, ветка `main`:
+в корне статика Pages рядом с исходниками `app/`, `data/`, `docs/`, `tools/`, `release/`).
 
 ## Карта кода
 
-- `app/lib/game/engine.dart` — движок: состояние партии, поле 28 клеток, получка/месяц, кредит
-  (аннуитет, DTI/PTI ≤ 40%), навыки и проверки, сделки preview→confirm, события (веса, кулдаун,
-  лимит негативных подряд), отчёт-мост капитала.
-- `app/lib/game/events.dart` — колода: 63 карточки (18 ядровых §4 + национальные + ситуативные),
-  веса из `events.cardWeights`.
-- `app/lib/ui/` — экраны: `home_screen.dart`, `character_screen.dart` (режимы, тумблеры, стартовые
-  навыки), `game_screen.dart` (доска 8×8, карточки, вкладки Рынок/Навыки/Дневник), `dialogs.dart`
-  (кредит, акции, золото, бизнес, авто), `credit_panel.dart` (встроенный кредит в окне покупки),
-  `report_tab.dart` (expanded), `result_view.dart`, `theme.dart`.
-- `data/balance.json` — **единственный источник чисел** (220 констант + реестр единиц `units.map`).
-  После правок: `node tools/gen-balance.mjs` (из корня) → обновляет `app/lib/data/balance_data.dart`
-  и `docs/balance.js`; проверка: `node tools/gen-balance.mjs --check` (вызывается и в тестах).
-- `data/dependencies.csv` — реестр зависимостей D01–D120 (6 полей без запятых внутри; тест проверяет).
-- `docs/03_prototype.md` — история обновлений 1–14; `docs/events.md` — каталог 63 карточек
-  (генерируется: `cd app && dart run tool/dump_events.dart`); `docs/dependencies_v3.md`,
-  `docs/design/` (ТЗ и макеты), `docs/screenshots/` (56 скриншотов).
-- `release/` — архивы исходников v0.9 и для ревью, `archive/` — v0.5–v0.8. APK локально
-  `release/finrun-1.0.0-release.apk` (47,6 МБ, в репозиторий не входит).
-- `tools/` — генераторы, аналитика ВБ, `serve.mjs`, `phone.ps1`, `steps/` (CDP-скрипты проверки UI).
+- `app/lib/game/engine.dart` — движок: состояние партии, поле 28 клеток, получка/месяц (классика
+  и expanded), кредит (аннуитет, DTI/PTI ≤ 40%), навыки и проверки, сделки preview→confirm,
+  события (веса, кулдаун, лимит негативных подряд), отчёт-мост капитала; v1.0: `openEnded`,
+  `isTimeUp`, `finishTime`/`finishVoluntary`, `freedomMonth`, `stableMonths` в обоих режимах,
+  `survivalGoal`, `cyclePhase`/`cycle*Mult`/`cycleBuyFactor`/`_tickCycle`, `buyBusinessDeal`,
+  `bestBusinessIndex`, `raiseVenture`, `sellBusiness`, `startFlip`/`_tickFlip`, `mortgageRateDelta`,
+  `effectiveMortgageRate`, `BusinessAsset.investorStake`.
+- `app/lib/game/events.dart` — колода: 79 карточек (18 ядровых §4 + национальные + ситуативные +
+  16 v1.0: `g_rate_hike`, `g_market_crash`, `g_housing_bubble`, `g_dividend_cut`, `g_expropriation`,
+  `g_key_employee`, `g_lawsuit`, `g_inheritance`, `g_tax_refund`, `g_wedding`, `g_mortgage_reset`,
+  `g_buy_existing_biz`, `g_franchise_offer`, `g_venture_round`, `g_ipo`, `g_flip`), веса из
+  `events.cardWeights`.
+- `app/lib/ui/` — экраны: `home_screen.dart` (версия `v1.0`), `character_screen.dart`,
+  `game_screen.dart` (доска 8×8, тикер с фазой цикла, медаль «МЕСЯЦ N», баннер 24-го месяца
+  «ПОДВЕСТИ ИТОГИ / ИГРАТЬ ДАЛЬШЕ», «ЗАВЕРШИТЬ ПАРТИЮ» в «Дневнике» с подтверждением, 3 действия),
+  `dialogs.dart`, `credit_panel.dart`, `report_tab.dart`, `result_view.dart` (финалы «ЦЕЛЬ — ВЫЖИТЬ»,
+  «ФИНАНСОВАЯ СВОБОДА», «БАНКРОТСТВО», «ВЫХОД ПО РЕШЕНИЮ ИГРОКА», «24 МЕСЯЦА ПОЗАДИ»),
+  `demo_result_screen.dart` (`?demo=result`), `theme.dart`.
+- `data/balance.json` — **единственный источник чисел** (244 константы + реестр единиц `units.map`,
+  238 записей; `meta.version = 1.0`). После правок: `node tools/gen-balance.mjs` (из корня) →
+  обновляет `app/lib/data/balance_data.dart` и `docs/balance.js`; проверка:
+  `node tools/gen-balance.mjs --check` (вызывается и в тестах).
+- `data/countries_game.json` — 12 стран (ребаланс v1.0), `tools/gen-countries-dart.mjs` →
+  `app/lib/data/countries_data.dart`.
+- `data/dependencies.csv` — реестр зависимостей D01–D138 (ровно 6 полей, без запятых внутри; тест
+  проверяет).
+- `docs/03_prototype.md` — история обновлений 1–15; `docs/events.md` — каталог 79 карточек
+  (генерируется: `cd app && dart run tool/dump_events.dart`, нужен git в PATH или mingit);
+  `docs/dependencies_v3.md` — раздел «Версия 1.0»; `docs/privacy_policy.html` — политика
+  конфиденциальности (она же `privacy.html` на Pages); `docs/design/` — ТЗ, макеты, иконка
+  (`icon_pixel_64.png`, `icon_master.png`, `icon_512.png`, `icon_bg.png`, `icon_fg.png`);
+  `docs/screenshots/` — 70 скриншотов (последние 63–70 — v1.0).
+- `tools/icon_gen.py` — генератор пиксель-арт иконки 64×64 (мальчик в красной футболке бежит за
+  золотой монетой ₽): раскладывает PNG в `docs/design`, `release/ru_store/icon_512.png`,
+  `app/web/icons/*`, `favicon.png`, Android `mipmap-*` (legacy + adaptive foreground/background)
+  и `mipmap-anydpi-v26/ic_launcher.xml`. Запуск: `python -X utf8 tools/icon_gen.py`.
+- `release/` — `finrun-1.0.0-release.apk`, `finrun-src-v1.0.zip` (исходники), `archive/` — архивы
+  v0.5–v0.9; `release/ru_store/` — `finrun-1.0.0.apk`, `finrun-1.0.0.aab`, `icon_512.png`,
+  `screenshots/01…08` (1080×1920), `listing.md`, `README.md` (пошаговая инструкция и чек-лист),
+  `privacy_policy.html`. APK/AAB в репозиторий GitHub не входят.
+- `tools/` — `gen-balance.mjs`, `gen-countries-dart.mjs`, `icon_gen.py`, аналитика ВБ, `serve.mjs`,
+  `phone.ps1`, `steps/` (CDP-скрипты проверки UI; v1.0 — `93_v10_ui.js`, `94_v10_rustore.js`).
+
+## Ключ подписи и сборка
+
+- Release-keystore: `D:\dev\finrun_keys\finrun-release.jks` (PKCS12, RSA 4096, alias `finrun`),
+  пароли — `D:\dev\finrun_keys\CREDENTIALS.txt`. Папка **вне репозитория**, сделать резервную копию!
+- `app/android/key.properties` (в `.gitignore`, не коммитить и не копировать в `deploy_web`) указывает
+  на этот keystore; `app/android/app/build.gradle.kts` читает его, а без файла собирает на debug-ключе.
+- Сертификат: `CN=FinBeg, OU=FinRun, O=FinRun, L=Moscow, ST=Moscow, C=RU`, SHA-256
+  `31:38:A3:7D:5B:41:45:2E:16:6E:28:CA:2E:E7:4B:51:A3:D6:FD:F5:17:A7:E7:D6:F9:4B:06:03:E3:79:57:FF`.
+- Сборка: `flutter build apk --release` (45,5 МБ) и `flutter build appbundle --release` (45,7 МБ).
+  package `ru.finrun.finrun`, versionName `1.0.0`, versionCode `1`, minSdk 24, targetSdk 36.
+  AndroidManifest: label «ФинБег», `roundIcon`, adaptive icon; splash — бумага `#F2E2BE`.
 
 ## Проверка
 
 ```powershell
-cd app
+. D:\dev\env.ps1
+cd D:\dev\finrun\app
 flutter pub get
 flutter analyze
-flutter test          # 138 тестов, ~10 c
+flutter test          # 154 теста, ~11 c
 node ../tools/gen-balance.mjs --check
-flutter run -d chrome # или flutter build web --release --no-wasm-dry-run
+flutter build web --release --no-wasm-dry-run
 flutter build apk --release
 ```
 
+- `v10_test.dart` (16 тестов): константы v1.0, открытый горизонт и добровольный финал, свобода и
+  сброс стабильных месяцев, КНДР, цикл, продажа бизнеса, венчур, франшиза, флип, ипотека и
+  рефинансирование, 16 карточек и их эффекты.
 - `events_test.dart` — все варианты всех доступных карточек × 12 стран × 2 режима × (богатое
-  состояние / без денег) + инварианты `balance.json` и `gen-balance --check`.
-- `v09_board_cards_test.dart` — поле 28 клеток, «Отдых», 18 карточек §4, веса ядра, анимация/пропуск,
-  тумблер на экране персонажа.
-- `monte_carlo_test.dart` — 100 000 розыгрышей на сложность; `simulation_test.dart` — партии.
+  состояние / без денег) + инварианты `balance.json`, `gen-balance --check`, реестр D48–D138.
+- `v09_board_cards_test.dart`, `monte_carlo_test.dart` (100 000 розыгрышей на сложность, 79 карточек),
+  `simulation_test.dart` (партии: в серии 96 партий наивной политики банкротств 1%, средний балл 26.0;
+  в бизнес-симуляции 72 партии — 61 quit, 9 freedom, 2 bankrupt_overdue).
+- UI v1.0 проверен через CDP (`tools/steps/93_v10_ui.js`, `94_v10_rustore.js`): главная `v1.0`,
+  3 действия, тикер «ЦИКЛ РОСТ 1/20», «Дневник» → «ЗАВЕРШИТЬ ПАРТИЮ» (2 нажатия) → «ВЫХОД ПО РЕШЕНИЮ
+  ИГРОКА» / «ПАРТИЯ ЗАВЕРШЕНА ВАМИ НА N-М МЕСЯЦЕ», демо-финал `?demo=result` («ФИНАНСОВАЯ СВОБОДА»,
+  «СВОБОДА НА 19-М МЕСЯЦЕ»).
+- APK проверен `apksigner verify` (v2, сертификат совпадает) и установлен/проверен на телефоне
+  (см. `release/ru_store/README.md`).
 
 ## Правила, которые нельзя ломать
 
@@ -58,16 +106,40 @@ flutter build apk --release
 - Деньги: `cash` не уходит в минус (нехватка уходит в долг / неоплаченные счета); мошенники
   списывают только наличные и вклад (`loseToScam`); разовые доходы — через `creditOneOff` (после
   налогов, не входят в пассив и цель свободы).
-- Числа не хардкодить в карточках — только `balance.json` (`cards`, `events`, `car`, …) + `gen-balance`.
-- Новая карточка: id + вес в `events.cardWeights` (иначе упадёт тест покрытия), новые константы — с
-  единицей в `units.map`, затем `node tools/gen-balance.mjs`, затем тест.
+- Числа не хардкодить в карточках — только `balance.json` (`cards`, `events`, `car`, `cycle`, `deals`…)
+  + `gen-balance`. Новая карточка: id + вес в `events.cardWeights` (иначе упадёт тест покрытия),
+  новые константы — с единицей в `units.map`, затем `node tools/gen-balance.mjs`, затем тест.
 - Поле: `boardSize = 28`, кольцо по периметру 8×8; углы 0/7/14/21 — «Получка».
+- Свобода (обычные страны): `covered && stableMonths >= balance.baseFreedomStableMonths (3)`;
+  КНДР (`survival_goal`): `gold >= monthlyExpenses × survivalPillowMonths (3)` и `totalDebt < 1` →
+  `finishReason = 'survival'`. Не заменять на старую формулу.
+- Открытый горизонт: `isTimeUp` в открытом горизонте всегда `false`; `finishTime()` только с 24-го
+  месяца (`quit` в открытом горизонте, `time` в спринте `openEnded = 0`); `finishVoluntary()` → `quit`.
+- Цикл: `phase = (month ~/ cycle.phaseMonths) % 4` (0 Рост → 1 Пик → 2 Спад → 3 Дно); на старте
+  (месяц 0) фаза «Рост» → `cycleBusinessMult = 1.2`, `cycleStockReturnMult = 1.4` — учитывать в тестах.
+- Секреты: keystore, пароли, `key.properties` — только вне git (`D:\dev\finrun_keys`,
+  `app/android/key.properties` в .gitignore). При синхронизации `deploy_web` исключать `*.apk`, `*.aab`,
+  `*.jks`, `key.properties`.
+- Иконка: пиксель-арт без сглаживания (NEAREST); менять только через `tools/icon_gen.py` и затем
+  пересобирать web/APK (иконки лежат в `app/web` и `android/.../res`).
 
-## Что проверено и что осталось
+## RuStore: что сделано и что осталось
 
-- Проверено: веб-версия в Chrome (390×844), APK v0.9 на Samsung SM-A515F (Android 13): поле 28
-  клеток, тумблер «Пропускать анимацию хода», быстрый ход. В RuStore не публиковалось.
-- Обязательные этапы §13 закончены — v0.9 является финальным релизом по ТЗ.
-- Возможные направления следующей итерации (не начато, согласовать с заказчиком): сохранение
-  партии, публикация в RuStore, расширение каталога событий/стран, локализация, звук, больше
-  сценариев обучения.
+- Подготовлено: подписанные APK и AAB, иконка 512×512, 8 скриншотов 1080×1920, `listing.md`
+  (название, описания, «Что нового?», FAQ, разрешения), политика конфиденциальности, инструкция и
+  чек-лист `release/ru_store/README.md`. Политика опубликована:
+  https://landlos1.github.io/finrun/privacy.html.
+- **Важно (правила RuStore 2026):** бета-версию можно загрузить только после публикации основной
+  версии на 100% аудитории (раздел «Тестирование → Бета-тестирование» — открытый тест по ссылке);
+  для закрытого теста до релиза используется «Альфа-тестирование» (список VK ID). Порядок действий —
+  в `release/ru_store/README.md`, раздел 4.
+- Осталось сделать вручную (нужен вход в RuStore Консоль под аккаунтом разработчика): создать
+  приложение, загрузить `finrun-1.0.0.apk`, заполнить карточку по `listing.md`, отправить на модерацию;
+  после публикации — при необходимости загрузить бету (versionCode 2: `version: 1.0.0+2` в
+  `app/pubspec.yaml` → `flutter build apk --release`) и запустить тестирование.
+- «Дыши» (`D:\dev\dyshi`) — без изменений: ждёт модерацию RuStore и ссылку на счёт ЮKassa.
+
+## Идеи следующей итерации (не начато, согласовать с заказчиком)
+
+Сохранение партии, звук, локализация (en), достижения, ежедневные челленджи, таблица рекордов,
+новые страны/события, обучение-туториал с первой партией.

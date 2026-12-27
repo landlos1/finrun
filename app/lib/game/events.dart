@@ -1596,6 +1596,440 @@ List<GameEvent> buildEventDeck(GameState g) {
     ));
   }
 
+  // ---------- v1.0: новые общие события ----------
+
+  // Ключевая ставка выросла: вклад доходнее, новые кредиты дороже (v1.0)
+  if (g.deposit > 1) {
+    deck.add(GameEvent(
+      id: 'g_rate_hike',
+      weight: _w('g_rate_hike'),
+      title: 'Ключевая ставка выросла',
+      text: 'ЦБ поднял ставку: доход по вкладу (${fmtUsd(g.deposit)}) вырастет на +1.5 п.п. навсегда (не выше +${Balance.depositBonusCapPct.toStringAsFixed(1)} п.п. к базовой), '
+          'а новые кредиты станут дороже. Может, стоит переложить часть наличных (${fmtUsd(g.cash)}) на вклад?',
+      tone: EventTone.positive,
+      available: (g) => g.deposit > 1 || g.cash > 1,
+      requires: 'Есть вклад или свободные наличные',
+      concept: 'Ключевая ставка: доход вклада и цена кредита',
+      choices: [
+        EventChoice('Перевести 20% наличных на вклад', (g) {
+          final part = g.cash * 0.2;
+          if (part > 0.01) {
+            g.payFromCash(part, reason: 'вклад под новую ставку');
+            g.deposit += part;
+          }
+          g.depositBonus = math.min(Balance.depositBonusCapPct, g.depositBonus + 1.5);
+          g.goodDecisions++;
+        }, hint: '20% наличных → вклад · ставка вклада +1.5 п.п. навсегда', result: 'Часть наличных переложена на вклад, ставка выросла.'),
+        EventChoice('Только зафиксировать ставку', (g) {
+          g.depositBonus = math.min(Balance.depositBonusCapPct, g.depositBonus + 1.5);
+        }, hint: 'Без переводов · ставка вклада +1.5 п.п. навсегда', result: 'Ставка по вкладу выросла.'),
+        EventChoice('Ничего не менять', (g) {}, hint: 'Без изменений', result: 'Ставку не использовали.'),
+      ],
+    ));
+  }
+
+  // Обвал рынка: −15% стоимости акций, скидка на покупку (v1.0)
+  if (g.stocks > 1) {
+    deck.add(GameEvent(
+      id: 'g_market_crash',
+      weight: _w('g_market_crash'),
+      title: 'Обвал рынка',
+      text: 'Индекс за квартал потерял 15%: портфель ${fmtUsd(g.stocks)} → ${fmtUsd(g.stocks * 0.85)}. Наличные не списываются. '
+          'Такие обвалы — и окно для входа: покупать дешевле, если есть чем.',
+      tone: EventTone.negative,
+      available: (g) => g.stocks > 1,
+      requires: 'Есть акции',
+      concept: 'Рыночные циклы и усреднение входа',
+      choices: [
+        EventChoice('Переждать обвал', (g) {
+          g.stocks *= 0.85;
+          g.addStress(6, reason: 'обвал рынка');
+        }, hint: 'Портфель −15% (${fmtUsd(g.stocks * 0.85)}) · стресс +6', result: 'Обвал переждали: портфель −15%.'),
+        EventChoice('Докупить на 20% наличных', (g) {
+          final add = g.cash * 0.2;
+          g.stocks *= 0.85;
+          if (add > 0.01) {
+            g.payFromCash(add, reason: 'покупка акций на обвале');
+            g.stocks += add;
+            g.goodDecisions++;
+          }
+          g.addStress(4, reason: 'обвал рынка');
+        }, hint: 'Портфель −15%, затем +20% наличных в акции по низкой цене · стресс +4', result: 'Докупили акции на обвале.'),
+      ],
+    ));
+  }
+
+  // Пузырь на рынке жилья (v1.0)
+  if (g.ownsHome || g.rentalValue > 1) {
+    deck.add(GameEvent(
+      id: 'g_housing_bubble',
+      weight: _w('g_housing_bubble'),
+      title: 'Пузырь на рынке жилья',
+      text: 'Цены на жильё растут: ваша недвижимость дорожает на 10%. Арендаторам это не помогает — а арендодателям даёт шанс зафиксировать прибыль.',
+      tone: EventTone.positive,
+      available: (g) => g.ownsHome || g.rentalValue > 1,
+      requires: 'Есть своё или арендное жильё',
+      concept: 'Стоимость активов и пузыри',
+      choices: [
+        EventChoice('Дождаться пика', (g) {
+          if (g.ownsHome) g.homeValue *= 1.1;
+          if (g.rentalValue > 1) g.rentalValue *= 1.12;
+          g.goodDecisions++;
+        }, hint: 'Своё жильё +10% · арендная недвижимость +12% (стоимость, не рента)', result: 'Жильё подорожало.'),
+      ],
+    ));
+  }
+
+  // Дивидендная отсечка / снижение выплат (v1.0)
+  if (g.stocks > 1) {
+    final cut = g.stocks * Balance.cardDividendEventShare;
+    deck.add(GameEvent(
+      id: 'g_dividend_cut',
+      weight: _w('g_dividend_cut'),
+      title: 'Дивиденды урезали',
+      text: 'Совет директоров снизил выплаты: вместо обычных ${fmtUsd(cut)} по портфелю пришли только ${fmtUsd(cut * 0.5)}. '
+          'При Финграмотности ≥ ${Balance.cardDividendReinvestLiteracy.round()} вы понимаете: это риск концентрации, а не повод продавать.',
+      tone: EventTone.negative,
+      available: (g) => g.stocks > 1,
+      requires: 'Есть акции',
+      concept: 'Дивидендный риск и диверсификация',
+      choices: [
+        EventChoice('Получить урезанные дивиденды (${fmtUsd(cut * 0.5)})', (g) {
+          g.creditOneOff(cut * 0.5, kind: 'dividends', reason: 'дивиденды (урезаны)');
+        }, hint: 'Разовый доход ${fmtUsd(cut * 0.5)} после налогов', result: 'Дивиденды получены в половинном размере.'),
+        EventChoice('Продать 20% портфеля', (g) {
+          final part = g.stocks * 0.2;
+          g.stocks -= part;
+          g.cash += part * (1 - Balance.saleSpreadStocksPct / 100);
+          g.badDecisions++;
+        }, hint: 'На счёт ${fmtUsd(g.stocks * 0.2 * (1 - Balance.saleSpreadStocksPct / 100))} со спредом ${Balance.saleSpreadStocksPct.round()}% · портфель −20%', result: 'Часть портфеля продана.'),
+      ],
+    ));
+  }
+
+  // Изымают часть вклада (только страны с контролем капитала) (v1.0)
+  if (c.capitalControls && g.deposit > 1) {
+    deck.add(GameEvent(
+      id: 'g_expropriation',
+      weight: _w('g_expropriation'),
+      title: 'Проверка вкладов',
+      text: 'Власти проверяют крупные вклады. Связи (${g.skills[Skill.network]!.toStringAsFixed(1)}) могут помочь, '
+          'а золото и валюта (${fmtUsd(g.gold)}) вне досягаемости. Иначе с вклада спишут 15%.',
+      tone: EventTone.negative,
+      available: (g) => g.c.capitalControls && g.deposit > 1,
+      requires: 'Контроль капитала в стране · есть вклад',
+      concept: 'Страновой риск и защита активов',
+      choices: [
+        EventChoice('Договориться через связи (Связи ≥ 4.5)', (g) {
+          if (g.skills[Skill.network]! >= 4.5) {
+            g.skills[Skill.network] = math.max(0, g.skills[Skill.network]! - 0.2);
+            g.goodDecisions++;
+          } else {
+            g.deposit *= 0.85;
+            g.addStress(6, reason: 'проверка вкладов');
+          }
+        }, hint: 'Успех: вклад цел, Связи −0.2 · провал: вклад −15%, стресс +6', result: 'Итог проверки вклада (проверка Связей).'),
+        EventChoice('Принять списание', (g) {
+          g.deposit *= 0.85;
+          g.addStress(4, reason: 'проверка вкладов');
+        }, hint: 'Вклад −15% · стресс +4', result: 'С вклада списано 15%.'),
+      ],
+    ));
+  }
+
+  // Уход ключевого сотрудника (v1.0)
+  if (g.businesses.isNotEmpty) {
+    final base = g.businessMonthlyIncome;
+    deck.add(GameEvent(
+      id: 'g_key_employee',
+      weight: _w('g_key_employee'),
+      title: 'Ушёл ключевой сотрудник',
+      text: 'Сотрудник, который тянул продажи, уволился. Без него прибыль бизнеса просядет на 30% на 2 мес (≈ −${fmtUsd(base * 0.3)}/мес). '
+          'Можно удержать премией ${fmtUsd(g.monthlyExpenses * 0.4)} наличными или повысить Карьеру-навык команды.',
+      tone: EventTone.negative,
+      available: (g) => g.businesses.isNotEmpty,
+      requires: 'Есть бизнес',
+      concept: 'Ключевые люди и устойчивость бизнеса',
+      choices: [
+        if (g.cash + 1e-6 >= g.monthlyExpenses * 0.4)
+          EventChoice('Удержать премией (${fmtUsd(g.monthlyExpenses * 0.4)})', (g) {
+            g.payFromCash(g.monthlyExpenses * 0.4, reason: 'премия ключевому сотруднику');
+            g.goodDecisions++;
+          }, hint: 'Стоимость ${fmtUsd(g.monthlyExpenses * 0.4)} наличными · простоя нет', result: 'Сотрудник остался за премию.'),
+        EventChoice('Отпустить', (g) {
+          g.boostBusinesses(BusinessKind.values.toSet(), -0.3, 2);
+          g.addStress(4, reason: 'уход сотрудника');
+        }, hint: 'Прибыль бизнеса −30% на 2 мес · стресс +4', result: 'Прибыль бизнеса просела на два месяца.'),
+      ],
+    ));
+  }
+
+  // Суд / иск (v1.0)
+  if (g.businesses.isNotEmpty) {
+    final claim = g.businessMonthlyIncome * 0.8;
+    deck.add(GameEvent(
+      id: 'g_lawsuit',
+      weight: _w('g_lawsuit'),
+      title: 'Иск к бизнесу',
+      text: 'Клиент подал иск на ${fmtUsd(claim)} (0.8 месячной прибыли). Дисциплина ${g.skills[Skill.discipline]!.toStringAsFixed(1)}: '
+          'при ≥ 5.0 удастся урегулировать за 30% суммы, иначе платите полностью.',
+      tone: EventTone.negative,
+      available: (g) => g.businesses.isNotEmpty,
+      requires: 'Есть бизнес',
+      concept: 'Юридические риски и дисциплина',
+      choices: [
+        EventChoice('Урегулировать (Дисциплина ≥ 5.0)', (g) {
+          final amount = g.skills[Skill.discipline]! >= 5.0 ? claim * 0.3 : claim;
+          if (g.cash + 1e-6 >= amount) {
+            g.payFromCash(amount, reason: 'урегулирование иска');
+          } else {
+            g.consumerDebt += amount * 1.15;
+            g.badDecisions++;
+          }
+        }, hint: 'Успех: платёж 30% суммы · провал: 100% (наличные или рассрочка +15%)', result: 'Иск урегулирован.'),
+        EventChoice('Судиться', (g) {
+          g.addStress(10, reason: 'суд');
+          g.boostBusinesses(BusinessKind.values.toSet(), -0.15, 3);
+        }, hint: 'Прибыль −15% на 3 мес · стресс +10 · штраф может отменить', result: 'Судебная тяжба отняла силы.'),
+      ],
+    ));
+  }
+
+  // Наследство (v1.0)
+  deck.add(GameEvent(
+    id: 'g_inheritance',
+    weight: _w('g_inheritance'),
+    title: 'Наследство',
+    text: 'Дальний родственник оставил вам ${fmtUsd(g.monthlyIncome * 0.8)}. Деньги приходят после налогов.',
+    tone: EventTone.positive,
+    requires: 'Общее событие',
+    concept: 'Неожиданные поступления и их планирование',
+    choices: [
+      EventChoice('Принять (${fmtUsd(g.monthlyIncome * 0.8)})', (g) {
+        g.creditOneOff(g.monthlyIncome * 0.8, kind: 'other', reason: 'наследство');
+      }, hint: 'Разовый доход ${fmtUsd(g.monthlyIncome * 0.8)} после налогов', result: 'Наследство получено.'),
+      EventChoice('Сразу положить на вклад', (g) {
+        g.creditOneOff(g.monthlyIncome * 0.8, kind: 'other', reason: 'наследство');
+        g.deposit += g.monthlyIncome * 0.8;
+        g.cash = math.max(0, g.cash - g.monthlyIncome * 0.8);
+        g.goodDecisions++;
+      }, hint: 'Перевод сразу на вклад · деньги работают', result: 'Наследство сразу на вкладе.'),
+    ],
+  ));
+
+  // Налоговый вычет (v1.0)
+  deck.add(GameEvent(
+    id: 'g_tax_refund',
+    weight: _w('g_tax_refund'),
+    title: 'Налоговый вычет',
+    text: 'Выяснилось, что вы переплатили налог: возврат ${fmtUsd(g.monthlyExpenses * 0.3)} '
+        '(${(0.3 * 100).round()}% месячных расходов). Финграмотность ≥ 4.0 ускоряет возврат: +20%.',
+    tone: EventTone.positive,
+    concept: 'Налоги и налоговые вычеты',
+    choices: [
+      EventChoice('Оформить возврат', (g) {
+        final extra = g.skills[Skill.literacy]! >= 4.0 ? 1.2 : 1.0;
+        g.creditOneOff(g.monthlyExpenses * 0.3 * extra, kind: 'other', reason: 'налоговый вычет');
+        if (g.skills[Skill.literacy]! >= 4.0) g.goodDecisions++;
+      }, hint: 'Разовый доход после налогов · Финграмотность ≥ 4.0 → +20%', result: 'Налоговый вычет оформлен.'),
+    ],
+  ));
+
+  // Свадьба (v1.0)
+  deck.add(GameEvent(
+    id: 'g_wedding',
+    weight: _w('g_wedding'),
+    title: 'Свадьба',
+    text: 'Свадьба! Большая — ${fmtUsd(g.monthlyExpenses * 1.5)} наличными, скромная — ${fmtUsd(g.monthlyExpenses * 0.5)}. '
+        'Можно и расписаться без торжества.',
+    tone: EventTone.choice,
+    concept: 'Крупные разовые траты и бюджет',
+    choices: [
+      if (g.cash + 1e-6 >= g.monthlyExpenses * 1.5)
+        EventChoice('Большая свадьба (${fmtUsd(g.monthlyExpenses * 1.5)})', (g) {
+          g.payFromCash(g.monthlyExpenses * 1.5, reason: 'свадьба');
+          g.addStress(-12, reason: 'свадьба');
+          g.skills[Skill.charisma] = math.min(10, g.skills[Skill.charisma]! + 0.2);
+        }, hint: 'Только наличные · стресс −12 · Харизма +0.2', result: 'Большая свадьба сыграна.'),
+      if (g.cash + 1e-6 >= g.monthlyExpenses * 0.5)
+        EventChoice('Скромная свадьба (${fmtUsd(g.monthlyExpenses * 0.5)})', (g) {
+          g.payFromCash(g.monthlyExpenses * 0.5, reason: 'свадьба');
+          g.addStress(-6, reason: 'свадьба');
+          g.skills[Skill.discipline] = math.min(10, g.skills[Skill.discipline]! + 0.1);
+        }, hint: 'Только наличные · стресс −6 · Дисциплина +0.1', result: 'Скромная свадьба.'),
+      EventChoice('Расписаться без торжества', (g) { g.addStress(-2, reason: 'свадьба'); }, hint: 'Бесплатно · стресс −2', result: 'Расписались тихо.'),
+    ],
+  ));
+
+  // Пересмотр ставки по ипотеке (v1.0): рефинансировать за комиссию или принять +1.5 п.п.
+  if (g.mortgageDebt > 1) {
+    final fee = g.mortgageDebt * Balance.dealsRefinanceFeeShare;
+    final extraMonthly = g.mortgageDebt * 1.5 / 100 / 12;
+    deck.add(GameEvent(
+      id: 'g_mortgage_reset',
+      weight: _w('g_mortgage_reset'),
+      title: 'Пересмотр ставки по ипотеке',
+      text: 'Банк пересматривает ставку: ипотека ${fmtUsd(g.mortgageDebt)} подорожает на +1.5 п.п. (платёж +${fmtUsd(extraMonthly)}/мес). '
+          'Можно рефинансировать: комиссия ${(Balance.dealsRefinanceFeeShare * 100).round()}% от долга — ${fmtUsd(fee)}${g.cash + 1e-6 >= fee ? ' наличными' : ' (наличных не хватает — сумма ляжет на ипотеку)'}.',
+      tone: EventTone.negative,
+      available: (g) => g.mortgageDebt > 1,
+      requires: 'Есть ипотека',
+      concept: 'Ипотека: пересмотр ставки и рефинансирование',
+      choices: [
+        EventChoice('Рефинансировать (комиссия ${fmtUsd(fee)})', (g) {
+          final f = g.mortgageDebt * Balance.dealsRefinanceFeeShare;
+          if (g.cash + 1e-6 >= f) {
+            g.payFromCash(f, reason: 'рефинансирование ипотеки');
+          } else {
+            g.mortgageDebt += f;
+          }
+          g.goodDecisions++;
+        }, hint: 'Комиссия ${(Balance.dealsRefinanceFeeShare * 100).round()}% от долга (${fmtUsd(fee)}) · ставка не меняется', result: 'Ипотека рефинансирована: ставка прежняя.'),
+        EventChoice('Смириться: ставка +1.5 п.п.', (g) {
+          g.mortgageRateDelta += 1.5;
+          g.addStress(3, reason: 'пересмотр ставки по ипотеке');
+        }, hint: 'Ставка ипотеки +1.5 п.п. навсегда · платёж +${fmtUsd(extraMonthly)}/мес · стресс +3', result: 'Ставка по ипотеке выросла на 1.5 п.п.'),
+      ],
+    ));
+  }
+
+  // Продаётся готовый бизнес со скидкой 25% (v1.0)
+  if (g.businessAvailable) {
+    final kind = BusinessKind.values[(g.month + g.boardTurns + 2) % BusinessKind.values.length];
+    final fullPrice = g.businessPriceOf(kind);
+    final price = fullPrice * 0.75;
+    final expProfit = price * g.businessBaseRatePct(kind) / 100;
+    deck.add(GameEvent(
+      id: 'g_buy_existing_biz',
+      weight: _w('g_buy_existing_biz'),
+      title: 'Продаётся готовый бизнес',
+      text: 'Знакомый продаёт действующий бизнес «${kind.ruName}» со скидкой 25%: ${fmtUsd(price)} вместо ${fmtUsd(fullPrice)}. '
+          'Ожидаемая прибыль ≈ ${fmtUsd(expProfit)}/мес (до личных налогов); сделка не тратит действие.',
+      tone: EventTone.positive,
+      available: (g) => g.businessAvailable && g.cash + 1e-6 >= price,
+      requires: 'Бизнес доступен в стране · хватает наличных на цену со скидкой 25%',
+      concept: 'Покупка готового бизнеса со скидкой',
+      choices: [
+        EventChoice('Купить «${kind.ruName}» за ${fmtUsd(price)}', (g) {
+          if (g.buyBusinessAt(kind, price)) {
+            g.log.add(GameLogEntry(g.month, 'Куплен готовый бизнес «${kind.ruName}» за ${fmtUsd(price)} (скидка 25%).', 'action'));
+          }
+        }, hint: 'Списание ${fmtUsd(price)} наличными · без траты действия · ожидаемая прибыль ≈ ${fmtUsd(expProfit)}/мес', result: 'Куплен готовый бизнес со скидкой.'),
+        EventChoice('Отказаться', (g) {}, hint: 'Без изменений', result: 'От покупки бизнеса отказались.'),
+      ],
+    ));
+  }
+
+  // Франшиза: готовая точка дороже на 15%, но с бустом прибыли +20% на 12 мес (v1.0)
+  if (g.businessAvailable && g.businesses.isNotEmpty) {
+    final kind = BusinessKind.coffee;
+    final price = g.businessPriceOf(kind) * Balance.dealsFranchisePriceMult;
+    final expProfit = price * g.businessBaseRatePct(kind) / 100 * 1.2;
+    deck.add(GameEvent(
+      id: 'g_franchise_offer',
+      weight: _w('g_franchise_offer'),
+      title: 'Предложение франшизы',
+      text: 'Вам предлагают открыть «${kind.ruName}» по франшизе: готовая точка стоит ${fmtUsd(price)} (цена ×${Balance.dealsFranchisePriceMult.toStringAsFixed(2)}), '
+          'зато узнаваемость даёт +20% к прибыли на 12 мес (≈ ${fmtUsd(expProfit)}/мес). Сделка не тратит действие.',
+      tone: EventTone.positive,
+      available: (g) => g.businessAvailable && g.businesses.isNotEmpty && g.cash + 1e-6 >= price,
+      requires: 'Уже есть бизнес · хватает наличных на франшизу (${fmtUsd(price)})',
+      concept: 'Франшиза: цена входа и узнаваемость',
+      choices: [
+        EventChoice('Купить франшизу за ${fmtUsd(price)}', (g) {
+          if (g.buyBusinessDeal(kind, price, boostPct: 0.2, boostMonths: 12)) {
+            g.log.add(GameLogEntry(g.month, 'Куплена франшиза «${kind.ruName}» за ${fmtUsd(price)}: прибыль +20% на 12 мес.', 'action'));
+          }
+        }, hint: 'Списание ${fmtUsd(price)} наличными · буст прибыли +20% на 12 мес · без траты действия', result: 'Франшиза куплена.'),
+        EventChoice('Отказаться', (g) {}, hint: 'Без изменений', result: 'От франшизы отказались.'),
+      ],
+    ));
+  }
+
+  // Венчурный раунд: инвестор даёт деньги за долю в бизнесе (v1.0)
+  if (g.businesses.isNotEmpty) {
+    final bi = g.bestBusinessIndex;
+    if (bi >= 0) {
+      final b = g.businesses[bi];
+      final stake = Balance.dealsVentureStakeShare;
+      if (b.investorStake + stake <= 1.0 + 1e-9) {
+        final valuation = Balance.dealsVentureProfitMultiple * g.businessExpectedMonthly(b, withBoost: false);
+        final proceeds = valuation * stake;
+        deck.add(GameEvent(
+          id: 'g_venture_round',
+          weight: _w('g_venture_round'),
+          title: 'Венчурный раунд',
+          text: 'Фонд готов инвестировать в «${b.kind.ruName}»: оценка ${fmtUsd(valuation)} (${Balance.dealsVentureProfitMultiple.toStringAsFixed(0)}× месячной прибыли). '
+              'За долю ${(stake * 100).round()}% вы получите ${fmtUsd(proceeds)} на счёт — но прибыль бизнеса навсегда уменьшится на ${(stake * 100).round()}%. '
+              'Сейчас доля инвестора: ${(b.investorStake * 100).round()}%.',
+          tone: EventTone.choice,
+          available: (g) => g.businesses.isNotEmpty,
+          requires: 'Есть бизнес',
+          concept: 'Венчурные инвестиции: деньги сейчас в обмен на долю',
+          choices: [
+            EventChoice('Привлечь инвестиции (+${fmtUsd(proceeds)})', (g) {
+              g.raiseVenture(index: bi);
+            }, hint: '+${fmtUsd(proceeds)} на счёт · доля инвестора ${(stake * 100).round()}% (прибыль бизнеса −${(stake * 100).round()}% навсегда)', result: 'Венчурный раунд закрыт: деньги на счёте.'),
+            EventChoice('Отказаться', (g) {}, hint: 'Бизнес полностью ваш · без изменений', result: 'От инвестиций отказались.'),
+          ],
+        ));
+      }
+    }
+  }
+
+  // IPO / продажа бизнеса по мультипликатору (v1.0)
+  if (g.businesses.isNotEmpty) {
+    final bi = g.bestBusinessIndex;
+    if (bi >= 0) {
+      final b = g.businesses[bi];
+      final price = Balance.dealsBusinessSaleMultiple * g.businessExpectedMonthly(b, withBoost: false);
+      final gain = math.max(0.0, price - b.value);
+      final tax = gain * g.capitalGainsTaxRate;
+      deck.add(GameEvent(
+        id: 'g_ipo',
+        weight: _w('g_ipo'),
+        title: 'IPO: продать бизнес',
+        text: 'Инвестбанк готов вывести «${b.kind.ruName}» на биржу / продать стратегу: оценка ${fmtUsd(price)} '
+            '(${Balance.dealsBusinessSaleMultiple.toStringAsFixed(0)}× месячной прибыли), налог на прирост ${fmtUsd(tax)}, на счёт ${fmtUsd(price - tax)}.',
+        tone: EventTone.choice,
+        available: (g) => g.businesses.isNotEmpty,
+        requires: 'Есть бизнес',
+        concept: 'Оценка бизнеса и выход из актива',
+        choices: [
+          EventChoice('Продать «${b.kind.ruName}» за ${fmtUsd(price - tax)}', (g) {
+            g.sellBusiness(bi);
+          }, hint: 'На счёт ${fmtUsd(price - tax)} (после налога ${fmtUsd(tax)}) · бизнес уходит из портфеля', result: 'Бизнес продан, деньги на счёте.'),
+          EventChoice('Отказаться', (g) {}, hint: 'Бизнес остаётся в портфеле', result: 'От продажи отказались.'),
+        ],
+      ));
+    }
+  }
+
+  // Флип недвижимости: купить с дисконтом и продать через 6 мес (v1.0)
+  if (g.c.realEstate && g.flipValue <= 0.01) {
+    final price = g.homePrice * Balance.dealsFlipDiscountShare;
+    final sale = price * (1 + Balance.dealsFlipProfitPct / 100);
+    deck.add(GameEvent(
+      id: 'g_flip',
+      weight: _w('g_flip'),
+      title: 'Флип недвижимости',
+      text: 'На торгах продаётся объект с дисконтом ${((1 - Balance.dealsFlipDiscountShare) * 100).round()}%: ${fmtUsd(price)} при рыночной цене ${fmtUsd(g.homePrice)}. '
+          'Через ${Balance.dealsFlipHoldMonths} мес его можно продать за ${fmtUsd(sale)} (+${Balance.dealsFlipProfitPct.round()}%).',
+      tone: EventTone.choice,
+      available: (g) => g.c.realEstate && g.flipValue <= 0.01 && g.flipMonths <= 0 && g.cash + 1e-6 >= price,
+      requires: 'Рынок недвижимости доступен · флип не активен · хватает наличных (${fmtUsd(price)})',
+      concept: 'Флип недвижимости: дисконт и срок выхода',
+      choices: [
+        EventChoice('Взять флип за ${fmtUsd(price)}', (g) {
+          if (g.startFlip()) {
+            g.log.add(GameLogEntry(g.month, 'Флип взят: ${fmtUsd(price)} → продажа через ${Balance.dealsFlipHoldMonths} мес за ${fmtUsd(sale)}.', 'action'));
+          }
+        }, hint: 'Списание ${fmtUsd(price)} наличными · через ${Balance.dealsFlipHoldMonths} мес вернётся ${fmtUsd(sale)} на счёт · без траты действия', result: 'Флип оформлен: продажа через ${Balance.dealsFlipHoldMonths} мес.'),
+        EventChoice('Отказаться', (g) {}, hint: 'Без изменений', result: 'От флипа отказались.'),
+      ],
+    ));
+  }
+
   // ---------- НАЦИОНАЛЬНЫЕ ----------
   if (c.iso == 'USA') {
     if (g.expanded) {

@@ -12,8 +12,12 @@ const raw = JSON.parse(fs.readFileSync(path.join(root, 'data/balance.json'), 'ut
 
 // Плоский список констант: [dartName, type, value].
 const map = [
+  ['appVersion', 'String', raw.meta.version],
   ['monthsTarget', 'int', raw.time.monthsTarget],
   ['actionsPerMonth', 'int', raw.time.actionsPerMonth],
+  ['openEnded', 'int', raw.time.openEnded],
+  ['baseFreedomStableMonths', 'int', raw.time.freedomStableMonths],
+  ['survivalPillowMonths', 'int', raw.time.survivalPillowMonths],
 
   ['baseExpensesShare', 'double', raw.expenses.baseShare],
   ['rentShare', 'double', raw.expenses.rentShare],
@@ -173,6 +177,30 @@ const map = [
   ['carSidejobInitiativeThreshold', 'double', raw.car.sidejobInitiativeThreshold],
   ['carSidejobInitiativeBonusShare', 'double', raw.car.sidejobInitiativeBonusShare],
 
+  // Экономический цикл (v1.0): фазы по cycle.phaseMonths месяцев и множители фаз.
+  ['cycleEnabled', 'int', raw.cycle.enabled],
+  ['cyclePhaseMonths', 'int', raw.cycle.phaseMonths],
+  ['cycleGrowthStockMult', 'double', raw.cycle.growthStockMult],
+  ['cycleGrowthBusinessMult', 'double', raw.cycle.growthBusinessMult],
+  ['cyclePeakRentalMult', 'double', raw.cycle.peakRentalMult],
+  ['cycleBustBusinessMult', 'double', raw.cycle.bustBusinessMult],
+  ['cycleBustStockMult', 'double', raw.cycle.bustStockMult],
+  ['cycleBottomBuyDiscountPct', 'double', raw.cycle.bottomBuyDiscountPct],
+
+  // Сделки с плечом (v1.0): ипотека, венчур, франшиза, продажа бизнеса, флип, субаренда, сроки потребкредита.
+  ['dealsMortgageLtvShare', 'double', raw.deals.mortgageLtvShare],
+  ['dealsMortgageTermMonths', 'List<int>', raw.deals.mortgageTermMonths],
+  ['dealsRefinanceFeeShare', 'double', raw.deals.refinanceFeeShare],
+  ['dealsVentureStakeShare', 'double', raw.deals.ventureStakeShare],
+  ['dealsVentureProfitMultiple', 'double', raw.deals.ventureProfitMultiple],
+  ['dealsFranchisePriceMult', 'double', raw.deals.franchisePriceMult],
+  ['dealsBusinessSaleMultiple', 'double', raw.deals.businessSaleMultiple],
+  ['dealsFlipDiscountShare', 'double', raw.deals.flipDiscountShare],
+  ['dealsFlipHoldMonths', 'int', raw.deals.flipHoldMonths],
+  ['dealsFlipProfitPct', 'double', raw.deals.flipProfitPct],
+  ['dealsSubletCapShare', 'double', raw.deals.subletCapShare],
+  ['dealsConsumerLoanTermMonths', 'List<int>', raw.deals.consumerLoanTermMonths],
+
   // Механики v3: «Расширенные финансы» (режим с флагом expanded; классика по умолчанию).
   ['rulesetVersion', 'int', raw.expansion.rulesetVersion],
   ['ratingStart', 'double', raw.expansion.ratingStart],
@@ -294,7 +322,8 @@ for (const [name, type, value] of map) {
       if (type === 'Map<String, double>') bad = entries.some((x) => typeof x !== 'number' || !Number.isFinite(x));
       else bad = entries.some((x) => typeof x !== 'string' || x.length === 0);
     }
-  } else bad = typeof value !== 'number' || !Number.isFinite(value);
+  } else if (type === 'String') bad = typeof value !== 'string' || value.length === 0;
+  else bad = typeof value !== 'number' || !Number.isFinite(value);
   if (bad) {
     console.error('balance: некорректное или отсутствующее значение для константы ' + name + ' (' + type + ')');
     process.exit(1);
@@ -353,6 +382,7 @@ for (const [name] of map) {
 // ---------- Dart ----------
 const escDartStr = (s) => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\$/g, '\\$') + "'";
 const dartVal = (type, v) => {
+  if (type === 'String') return escDartStr(v);
   if (type === 'int') return String(Math.round(v));
   if (type === 'double') return Number.isInteger(v) ? v.toFixed(1) : String(v);
   if (type === 'List<int>') return '[' + v.map((x) => Math.round(x)).join(', ') + ']';

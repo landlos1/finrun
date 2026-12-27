@@ -31,14 +31,14 @@ void main() {
     expect(find.text('ДНЕВНИК'), findsOneWidget);
 
     // Вкладка «Навыки»: у каждого из 7 навыков кнопки обучения с ценой.
-    // Женщина в Швейцарии: оклад ×0.9412, расходы 4 141 → +0.5 = 0.075 × 4 141 ≈ ₣311.
+    // Женщина в Швейцарии: оклад ×0.9412, расходы 3 900×0.9412 → +0.5 = 0.045 × расходов ≈ ₣165.
     await tester.tap(find.text('НАВЫКИ'));
     await tester.pumpAndSettle();
     expect(find.text('ОБУЧЕНИЕ'), findsOneWidget);
-    expect(find.textContaining('+0.5 · ₣311'), findsNWidgets(7));
-    await tester.tap(find.textContaining('+0.5 · ₣311').first);
+    expect(find.textContaining('+0.5 · ₣165'), findsNWidgets(7));
+    await tester.tap(find.textContaining('+0.5 · ₣165').first);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('ДЕЙСТВИЯ 1/2'), findsOneWidget);
+    expect(find.textContaining('ДЕЙСТВИЯ 2/3'), findsOneWidget);
     expect(find.text('0.5'), findsOneWidget);
     // Даём тосту погаснуть, чтобы не оставлять таймер.
     await tester.pump(const Duration(seconds: 3));

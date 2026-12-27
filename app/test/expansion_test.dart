@@ -39,7 +39,7 @@ void main() {
     payday(c2);
     expect(c2.lastReportMonth, -1);
     expect(c2.lastIncome, 0);
-    expect(c2.stableMonths, 0);
+    expect(c2.stableMonths, 1, reason: 'v1.0: стабильные месяцы считаются и в классике');
   });
 
   test('расширенный режим: получка, отчёт, автоправила на свободный остаток и рейтинг', () {
@@ -137,17 +137,17 @@ void main() {
     expect(draw, closeTo(3900 * Balance.cardDrawShare, 0.01));
 
     expect(g.borrowCard(draw), isTrue);
-    expect(g.cash, closeTo(1500 + draw, 0.01));
+    expect(g.cash, closeTo(g.c.startingCash + draw, 0.01));
     expect(g.cardDebt, closeTo(draw, 0.01));
-    expect(g.actionsLeft, 1);
+    expect(g.actionsLeft, Balance.actionsPerMonth - 1);
     expect(g.creditDebt, closeTo(draw, 0.01), reason: 'карта входит в DTI');
     expect(g.dtiNow, greaterThan(0));
 
     // Полное погашение до первой получки → грейс, 0% процентов.
     expect(g.repayExpandedDebts(), isTrue);
     expect(g.cardDebt, 0);
-    expect(g.cash, closeTo(1500, 0.01));
-    expect(g.actionsLeft, 0);
+    expect(g.cash, closeTo(g.c.startingCash, 0.01));
+    expect(g.actionsLeft, Balance.actionsPerMonth - 2);
     payday(g);
     expect(g.lastInterest, closeTo(0, 0.001));
     expect(g.overdueMonths, 0);
@@ -164,11 +164,11 @@ void main() {
     final g2 = newGame(byIso('USA'), seed: 1, expanded: true);
     final limit = g2.cardLimit;
     expect(g2.borrowCard(limit + 1), isFalse);
-    expect(g2.actionsLeft, 2);
+    expect(g2.actionsLeft, Balance.actionsPerMonth);
     expect(g2.borrowCard(limit), isTrue);
     expect(g2.cardDebt, closeTo(limit, 0.01));
     expect(g2.borrowCard(1), isFalse);
-    expect(g2.actionsLeft, 1);
+    expect(g2.actionsLeft, Balance.actionsPerMonth - 1);
     // При неоплаченных счетах карта недоступна.
     g2.unpaidBills = 50;
     expect(g2.borrowCard(10), isFalse);
@@ -181,10 +181,10 @@ void main() {
 
     // Больше лимита — отказ, действие не тратится.
     expect(g.borrowMfi(g.mfiMax + 1), isFalse);
-    expect(g.actionsLeft, 2);
+    expect(g.actionsLeft, Balance.actionsPerMonth);
     expect(g.borrowMfi(g.mfiMax), isTrue);
     expect(g.microLoan, closeTo(g.mfiMax, 0.01));
-    expect(g.actionsLeft, 1);
+    expect(g.actionsLeft, Balance.actionsPerMonth - 1);
 
     payday(g);
     expect(g.microLoan, 0, reason: 'МФО гасится на ближайшей получке');
@@ -194,8 +194,9 @@ void main() {
 
     // Не хватило наличных на погашение → остаток долга, просрочка и рейтинг −8.
     final g2 = newGame(byIso('USA'), seed: 1, expanded: true);
-    expect(g2.borrowMfi(g2.mfiMax), isTrue); // 975 → на получке 1170, а свободных после счетов ~740
+    expect(g2.borrowMfi(g2.mfiMax), isTrue); // 975 → на получке 1170
     g2.cash = 0;
+    g2.baseExpenses = g2.monthlyIncome - g2.rentMonthly - 100; // на счета уходит почти весь оклад — МФО нечем гасить
     payday(g2);
     expect(g2.microLoan, greaterThan(0));
     expect(g2.overdueMonths, 1);
@@ -215,17 +216,17 @@ void main() {
     expect(g.insuranceLimit, closeTo(3900, 1e-9));
 
     expect(g.toggleInsurance(InsuranceKind.health), isTrue);
-    expect(g.cash, closeTo(1500 - 39, 0.01), reason: 'первый взнос списан сразу');
+    expect(g.cash, closeTo(g.c.startingCash - 39, 0.01), reason: 'первый взнос списан сразу');
     expect(g.insurancePremiumMonthly, closeTo(39, 0.01));
     expect(g.isInsured(InsuranceKind.health), isTrue);
 
     // Ущерб 3000: покрытие min(3900; 3000 − 195) = 2805, на игрока 195.
     final net = g.insuranceLoss('evt-1@0.0', 'health', 3000);
     expect(net, closeTo(195, 0.01));
-    expect(g.cash, closeTo(1500 - 39 - 195, 0.01));
+    expect(g.cash, closeTo(g.c.startingCash - 39 - 195, 0.01));
     // Повторная обработка того же eventId ничего не списывает.
     expect(g.insuranceLoss('evt-1@0.0', 'health', 3000), 0);
-    expect(g.cash, closeTo(1500 - 39 - 195, 0.01));
+    expect(g.cash, closeTo(g.c.startingCash - 39 - 195, 0.01));
 
     // Взнос начисляется на получке: расходы месяца + премия 39.
     payday(g);
@@ -262,14 +263,15 @@ void main() {
 
   test('расширенный режим: конверты и отпуск — стресс −30, счета и spend не видят конверт', () {
     final g = newGame(byIso('USA'), seed: 1, expanded: true);
-    expect(g.restCost, closeTo(630, 0.01));
+    expect(g.restCost, closeTo(g.monthlyExpenses * Balance.restCostShare, 0.01));
+    g.cash = 1500;
     expect(g.stash(EnvelopeGoal.vacation, 500), isTrue);
     expect(g.cash, closeTo(1000, 0.01));
     expect(g.envelopes[EnvelopeGoal.vacation], closeTo(500, 0.01));
     expect(g.stash(EnvelopeGoal.vacation, 5000), isFalse, reason: 'больше наличных не отложить');
     expect(g.reservedTotal, closeTo(500, 0.01));
     expect(g.netWorth, closeTo(1500, 0.01), reason: 'перевод в конверт не меняет капитал');
-    expect(g.pillowMonths, closeTo(1000 / 3150, 0.001), reason: 'отпускной конверт — не подушка');
+    expect(g.pillowMonths, closeTo(1000 / g.monthlyExpenses, 0.001), reason: 'отпускной конверт — не подушка');
 
     // spend не трогает конверт: при нехватке наличных остаток уходит в неоплаченные счета.
     g.spend(1200, reason: 'тест');
@@ -278,13 +280,13 @@ void main() {
     expect(g.cash, closeTo(0, 0.01));
     g.cash = 1000;
 
-    // Отпуск: 630 = 500 из отпускного конверта + 130 наличными, стресс −30, 1 действие.
+    // Отпуск: стоимость = 20% расходов; 500 ₣ из отпускного конверта, остаток наличными, стресс −30, 1 действие.
     g.stress = 75;
     expect(g.rest(), isTrue);
     expect(g.envelopes[EnvelopeGoal.vacation], closeTo(0, 0.01));
-    expect(g.cash, closeTo(1000 - 130, 0.01));
+    expect(g.cash, closeTo(1000, 0.01), reason: 'отпуск 500 ₣ полностью покрыт конвертом');
     expect(g.stress, closeTo(45, 0.01));
-    expect(g.actionsLeft, 1);
+    expect(g.actionsLeft, Balance.actionsPerMonth - 1);
 
     // Без действий отпуск недоступен; при нехватке денег — тоже.
     g.actionsLeft = 0;
@@ -299,7 +301,7 @@ void main() {
     // Конверт «Подушка» входит в подушку безопасности.
     final g2 = newGame(byIso('USA'), seed: 1, expanded: true);
     g2.cash = 0;
-    g2.envelopes[EnvelopeGoal.reserve] = 3150;
+    g2.envelopes[EnvelopeGoal.reserve] = g2.monthlyExpenses;
     expect(g2.pillowMonths, closeTo(1.0, 1e-9));
   });
 
@@ -447,7 +449,7 @@ void main() {
         guard++;
         if (g.boardCard != null) {
           g.resolveBoardCard(0);
-        } else if (g.isTimeUp) {
+        } else if (g.month >= g.monthsTarget) {
           g.finishTime();
         } else {
           g.rollBoardDice();
@@ -497,7 +499,7 @@ void main() {
     expect(Balance.mfiAprPct / 12, closeTo(20.0, 1e-9));
     expect(Balance.insurancePremiumPct, 1.0);
     expect(Balance.freedomStableMonths, 3);
-    expect(Balance.rulesetVersion, 3);
+    expect(Balance.rulesetVersion, 4);
     final g = newGame(byIso('USA'), seed: 1, expanded: true);
     // Стартовые условия стран не меняются флагом расширенного режима.
     final c = newGame(byIso('USA'), seed: 1);

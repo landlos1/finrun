@@ -45,7 +45,7 @@ void main() {
         guard++;
         if (g.boardCard != null) {
           g.resolveBoardCard(0);
-        } else if (g.isTimeUp) {
+        } else if (g.month >= g.monthsTarget) {
           g.finishTime();
         } else {
           g.rollBoardDice();
@@ -125,7 +125,7 @@ void main() {
             final card = g.boardCard;
             if (card != null) {
               g.resolveBoardCard(0);
-            } else if (g.isTimeUp) {
+            } else if (g.month >= g.monthsTarget) {
               g.finishTime();
             } else if (g.actionsLeft > 0) {
               // Политика: покупаем самый дешёвый доступный по наличным бизнес; если
@@ -221,7 +221,7 @@ void main() {
                 lastEventHeavy = card.heavy;
               }
               g.resolveBoardCard(0);
-            } else if (g.isTimeUp) {
+            } else if (g.month >= g.monthsTarget) {
               g.finishTime();
             } else {
               g.rollBoardDice();

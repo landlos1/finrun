@@ -188,7 +188,10 @@ class BusinessAsset {
   int monthsOwned;
   int boostMonths;
   double boostPct;
-  BusinessAsset(this.kind, this.value, {this.monthsOwned = 0, this.boostMonths = 0, this.boostPct = 0});
+  /// Доля инвестора (венчурный раунд v1.0): 0…1; уменьшает прибыль владельца.
+  double investorStake;
+  BusinessAsset(this.kind, this.value,
+      {this.monthsOwned = 0, this.boostMonths = 0, this.boostPct = 0, this.investorStake = 0});
 }
 
 /// Решение банка по заявке на кредит (DTI — только потреб. долг и кредиты банка).
@@ -324,6 +327,9 @@ class GameState {
   final math.Random rng;
   int monthsTarget = Balance.monthsTarget;
 
+  /// Открытый горизонт (v1.0): партия не заканчивается на 24-м месяце; 24 — мягкий рубеж.
+  bool get openEnded => Balance.openEnded != 0;
+
   /// Режим «Расширенные финансы» (механики v3). Классика (false) — по умолчанию,
   /// старые формулы и обработчики не меняются.
   final bool expanded;
@@ -437,8 +443,22 @@ class GameState {
   /// Просрочки: всего месяцев с неплатёжками и подряд (банкротство — 2 подряд).
   int arrearsMonthsTotal = 0;
 
-  /// Месяцев подряд без просрочек (цель свободы в расширенном режиме — 3).
+  /// Месяцев подряд без просрочек (условие свободы в обоих режимах — 3).
   int stableMonths = 0;
+
+  /// Месяц, в котором достигнута свобода / цель «выжить» (0 — ещё нет).
+  int freedomMonth = 0;
+
+  /// Экономический цикл (v1.0): фаза 0 рост · 1 пик · 2 спад · 3 дно; месяц внутри фазы.
+  int cyclePhase = 0;
+  int cycleMonth = 0;
+
+  /// Флип недвижимости (v1.0): цена будущей продажи и оставшиеся месяцы (0 — сделки нет).
+  double flipValue = 0;
+  int flipMonths = 0;
+
+  /// Надбавка к ставке ипотеки (п.п.) после пересмотра ставки банком (v1.0, g_mortgage_reset).
+  double mortgageRateDelta = 0;
 
   /// Отчёт за последний закрытый месяц (P&L, платежи, автопереводы).
   int lastReportMonth = -1;
@@ -806,7 +826,7 @@ class GameState {
 
   /// Арендная рента (гросс: после поправки на вакансию, до налога и ремонта).
   double get rentalMonthlyIncome =>
-      rentalValue * c.realEstateYield / 100 / 12 * (1 - Balance.rentalVacancyPct / 100);
+      rentalValue * c.realEstateYield / 100 / 12 * (1 - Balance.rentalVacancyPct / 100) * cycleRentMult;
 
   /// Дивиденды по акциям (гросс).
   double get stockDividendMonthly => stocks * Balance.stockDividendPct / 100 / 12;
@@ -818,7 +838,7 @@ class GameState {
 
   // ---------- Бизнесы (v0.6) ----------
   /// Цена бизнеса = priceMonths × месячный нетто-оклад.
-  double businessPriceOf(BusinessKind kind) => monthlyIncome * Balance.businessPriceMonths[kind.index];
+  double businessPriceOf(BusinessKind kind) => monthlyIncome * Balance.businessPriceMonths[kind.index] * cycleBuyFactor;
 
   /// Базовая месячная ставка прибыли (в % от стоимости) с учётом навыка бизнеса.
   /// Навык повышает ставку до границ диапазона [minMonthlyPct … maxMonthlyPct] вида.
@@ -838,7 +858,7 @@ class GameState {
   /// стоимость × (базовая ставка + бонус навыка) × этап запуска × временный буст.
   /// [withBoost] = false — прибыль до временных бустов/спадов (для расчётов событий).
   double businessExpectedMonthly(BusinessAsset b, {bool withBoost = true}) =>
-      b.value * businessBaseRatePct(b.kind) / 100 * _businessRampFactor(b) * (withBoost ? 1 + b.boostPct : 1.0);
+      b.value * businessBaseRatePct(b.kind) / 100 * _businessRampFactor(b) * (withBoost ? 1 + b.boostPct : 1.0) * cycleBusinessMult * (1 - b.investorStake);
 
   /// Ожидаемая месячная прибыль всего портфеля бизнесов (прогноз и пассивный доход).
   double get businessMonthlyExpected => businesses.fold(0.0, (a, b) => a + businessExpectedMonthly(b));
@@ -866,7 +886,7 @@ class GameState {
       final rate = (businessBaseRatePct(b.kind) + Balance.businessMonthlySigmaPct[i] * _randn())
           .clamp(Balance.businessMinMonthlyPct[i], Balance.businessMaxMonthlyPct[i])
           .toDouble();
-      total += b.value * rate / 100 * _businessRampFactor(b) * (1 + b.boostPct);
+      total += b.value * rate / 100 * _businessRampFactor(b) * (1 + b.boostPct) * cycleBusinessMult * (1 - b.investorStake);
       b.monthsOwned++;
       if (b.boostMonths > 0) {
         b.boostMonths--;
@@ -944,7 +964,7 @@ class GameState {
   /// отдельным аннуитетным платежом [bankPaymentMonthly], чтобы не задваивать проценты.
   double get debtInterestMonthly =>
       consumerDebt * c.lendingRate / 100 / 12 +
-      mortgageDebt * c.mortgageRate / 100 / 12 +
+      mortgageDebt * effectiveMortgageRate / 100 / 12 +
       (expanded ? cardInterestMonthly + mfiInterestMonthly : 0.0);
 
   /// Плановый аннуитетный платёж по кредиту банка (0, если кредита нет).
@@ -958,14 +978,20 @@ class GameState {
       bankPaymentMonthly -
       (expanded ? insurancePremiumMonthly + subscriptionMonthly : 0.0);
 
-  /// Обязательные расходы и платежи для цели свободы: расходы (+ проценты,
-  /// платёж по кредиту банка, страховки и подписки в расширенном режиме).
-  double get freedomTarget =>
-      monthlyExpenses + (expanded ? insurancePremiumMonthly + subscriptionMonthly + debtInterestMonthly + bankPaymentMonthly : 0.0);
+  /// Цель свободы: в обычных странах — пассивный доход (нетто) покрывает обязательные
+  /// расходы и платежи; у страны с целью «выжить» (КНДР) — валютная подушка (gold)
+  /// ≥ survivalPillowMonths месячных расходов.
+  double get freedomTarget {
+    if (survivalGoal) return monthlyExpenses * Balance.survivalPillowMonths;
+    return monthlyExpenses + (expanded ? insurancePremiumMonthly + subscriptionMonthly + debtInterestMonthly + bankPaymentMonthly : 0.0);
+  }
 
-  /// Доля пути к свободе: пассивный доход (нетто) / обязательные расходы и платежи.
-  double get freedomProgress =>
-      freedomTarget <= 0 ? 0 : (passiveIncome / freedomTarget).clamp(0.0, 1.0).toDouble();
+  /// Доля пути к цели (0…1): пассив / цель свободы или валютная подушка / цель выживания.
+  double get freedomProgress {
+    if (freedomTarget <= 0) return 0;
+    if (survivalGoal) return (gold / freedomTarget).clamp(0.0, 1.0).toDouble();
+    return (passiveIncome / freedomTarget).clamp(0.0, 1.0).toDouble();
+  }
 
   double get netWorth =>
       cash +
@@ -1000,11 +1026,68 @@ class GameState {
     return rentMonthly * 12 / (y / 100);
   }
 
-  double get rentalPrice => homePrice;
+  /// Цена покупки жилья с учётом скидки на «дне» цикла (v1.0).
+  double get homeBuyPrice => homePrice * cycleBuyFactor;
+
+  double get rentalPrice => homePrice * cycleBuyFactor;
 
   double get maxConsumerDebt => math.max(monthlyIncome * 12, 1000);
 
-  bool get isTimeUp => month >= monthsTarget;
+  /// Особый сценарий победы «выжить» (КНДР и любые страны со specials id = survival_goal):
+  /// цель — валютная подушка (gold) ≥ survivalPillowMonths месячных расходов и отсутствие долгов.
+  bool get survivalGoal => c.specials.any((s) => s.id == 'survival_goal');
+
+  static const List<String> cyclePhaseNames = ['Рост', 'Пик', 'Спад', 'Дно'];
+  String get cyclePhaseName => cyclePhaseNames[cyclePhase.clamp(0, 3).toInt()];
+
+  /// Множитель доходности акций по фазе цикла (рост ×1.4, спад ×0.6).
+  double get cycleStockReturnMult => Balance.cycleEnabled == 0
+      ? 1.0
+      : cyclePhase == 0
+          ? Balance.cycleGrowthStockMult
+          : cyclePhase == 2
+              ? Balance.cycleBustStockMult
+              : 1.0;
+
+  /// Множитель прибыли бизнеса по фазе цикла (рост ×1.2, спад ×0.75).
+  double get cycleBusinessMult => Balance.cycleEnabled == 0
+      ? 1.0
+      : cyclePhase == 0
+          ? Balance.cycleGrowthBusinessMult
+          : cyclePhase == 2
+              ? Balance.cycleBustBusinessMult
+              : 1.0;
+
+  /// Множитель ренты по фазе цикла (пик ×1.2).
+  double get cycleRentMult => Balance.cycleEnabled != 0 && cyclePhase == 1 ? Balance.cyclePeakRentalMult : 1.0;
+
+  /// Множитель цены покупки активов на «дне» цикла: 1 − bottomBuyDiscountPct/100.
+  double get cycleBuyFactor => Balance.cycleEnabled != 0 && cyclePhase == 3 ? 1 - Balance.cycleBottomBuyDiscountPct / 100 : 1.0;
+
+  /// Текущая ставка ипотеки с учётом надбавки после пересмотра (v1.0).
+  double get effectiveMortgageRate => c.mortgageRate + mortgageRateDelta;
+
+  /// Сдвиг фазы цикла по номеру месяца (вызывается на каждой получке).
+  void _tickCycle() {
+    if (Balance.cycleEnabled == 0 || Balance.cyclePhaseMonths <= 0) {
+      cyclePhase = 0;
+      cycleMonth = 0;
+      return;
+    }
+    final next = (month ~/ Balance.cyclePhaseMonths) % 4;
+    cycleMonth = month % Balance.cyclePhaseMonths;
+    if (next != cyclePhase) {
+      cyclePhase = next;
+      final buy = cycleBuyFactor < 0.999 ? ', скидка на покупку ${((1 - cycleBuyFactor) * 100).round()}%' : '';
+      log.add(GameLogEntry(
+          month,
+          'Экономический цикл: фаза «${cyclePhaseNames[cyclePhase]}» (акции ×${cycleStockReturnMult.toStringAsFixed(2)}, '
+          'бизнес ×${cycleBusinessMult.toStringAsFixed(2)}, рента ×${cycleRentMult.toStringAsFixed(2)}$buy).',
+          'info'));
+    }
+  }
+
+  bool get isTimeUp => !openEnded && month >= monthsTarget;
 
   // ---------- Банк и кредит ----------
   /// Кредит доступен, если в стране есть банковская система и ставка > 0.
@@ -1022,14 +1105,14 @@ class GameState {
   double get dtiNow => creditDebt / math.max(monthlyIncome * 12, 1.0);
 
   /// Ипотечный платёж (проценты) / месячный доход.
-  double get ptiNow => mortgageDebt * c.mortgageRate / 100 / 12 / math.max(monthlyIncome, 1.0);
+  double get ptiNow => mortgageDebt * effectiveMortgageRate / 100 / 12 / math.max(monthlyIncome, 1.0);
 
-  /// PTI после покупки жилья (взнос 20%, ипотека 80%).
+  /// PTI после покупки жилья (взнос 1 − dealsMortgageLtvShare, ипотека 80%).
   double get homePtiAfter {
-    if (ownsHome || !c.realEstate || c.mortgageRate <= 0) return 0;
-    final price = homePrice;
-    final newDebt = mortgageDebt + price * (1 - Balance.mortgageDownPaymentShare);
-    return newDebt * c.mortgageRate / 100 / 12 / math.max(monthlyIncome, 1.0);
+    if (ownsHome || !c.realEstate || effectiveMortgageRate <= 0) return 0;
+    final price = homeBuyPrice;
+    final newDebt = mortgageDebt + price * Balance.dealsMortgageLtvShare;
+    return newDebt * effectiveMortgageRate / 100 / 12 / math.max(monthlyIncome, 1.0);
   }
 
   double get maxPti => Balance.maxPti;
@@ -1039,7 +1122,7 @@ class GameState {
   /// Для правила §7: после нового кредита сумма платежей ≤ credit.maxPti (40%) дохода.
   double get monthlyDebtService {
     final consumer = consumerDebt * c.lendingRate / 100 / 12;
-    final mortgage = mortgageDebt * c.mortgageRate / 100 / 12;
+    final mortgage = mortgageDebt * effectiveMortgageRate / 100 / 12;
     final card = cardDebt > 0.01 ? math.max(1.0, cardDebt * Balance.cardMinPaymentShare) : 0.0;
     final mfi = microLoan > 0.01 ? microLoan * (1 + Balance.mfiAprPct / 100 / 12) : 0.0;
     return consumer + mortgage + card + mfi + bankPaymentMonthly;
@@ -1745,6 +1828,7 @@ class GameState {
     }
     month++;
     actionsLeft = Balance.actionsPerMonth;
+    _tickCycle();
     final openWorth = netWorth; // капитал на начало месяца (мост отчёта v0.8)
     final ia = c.inflation;
     final inflMonth = math.pow(1 + ia / 100, 1 / 12).toDouble();
@@ -1820,7 +1904,7 @@ class GameState {
     var revalStocks = 0.0;
     if (stocks > 0) {
       final before = stocks;
-      final mu = c.stockReturn / 100 / 12;
+      final mu = c.stockReturn / 100 / 12 * cycleStockReturnMult;
       final sigma = (c.stockVolatility / 100) / math.sqrt(12);
       stocks = math.max(0, stocks * (1 + mu + sigma * _randn()));
       revalStocks = stocks - before;
@@ -1852,6 +1936,8 @@ class GameState {
     } else {
       overdueMonths = 0;
     }
+    // Стабильные месяцы (v1.0): единое правило свободы для классики и expanded.
+    stableMonths = overdueMonths == 0 ? stableMonths + 1 : 0;
 
     // Статистика качества решений (начисления месяца).
     final netFlow = incomeReceived + pNet - expenses - interest - bankDue;
@@ -1894,6 +1980,7 @@ class GameState {
     _settleFriendLoan();
     _tickPayCut();
     _tickExpenseShock();
+    _tickFlip();
     _closeMonthFlows();
     _recordMonthBridge(
       openWorth: openWorth,
@@ -2385,18 +2472,19 @@ class GameState {
     log.add(GameLogEntry(month, 'Досрочно погасил ипотеку на ${fmtUsd(a)}.', 'action'));
   }
 
-  /// Купить собственное жильё: взнос 20%, ипотека 80%; проверка PTI ≤ maxPti (40%).
-  /// Покупка убирает аренду, но добавляет стоимость владения (1.2%/год).
+  /// Купить собственное жильё: взнос (1 − dealsMortgageLtvShare) = 20%, ипотека 80%;
+  /// проверка PTI ≤ maxPti (40%). Покупка убирает аренду, но добавляет владение (1.2%/год).
+  /// На «дне» цикла цена покупки ниже на cycle.bottomBuyDiscountPct.
   void buyHome() {
     if (!_actionGuard() || !c.realEstate || ownsHome) return;
-    final price = homePrice;
-    final down = price * Balance.mortgageDownPaymentShare;
+    final price = homeBuyPrice;
+    final down = price * (1 - Balance.dealsMortgageLtvShare);
     if (cash < down) {
       log.add(GameLogEntry(month, 'Для покупки жилья не хватает первого взноса (${fmtUsd(down)}).', 'info'));
       return;
     }
     final newDebt = mortgageDebt + price - down;
-    final payment = newDebt * c.mortgageRate / 100 / 12;
+    final payment = newDebt * effectiveMortgageRate / 100 / 12;
     final pti = payment / math.max(monthlyIncome, 1.0);
     if (pti > Balance.maxPti) {
       log.add(GameLogEntry(
@@ -2413,7 +2501,7 @@ class GameState {
     goodDecisions++;
     log.add(GameLogEntry(
         month,
-        'Купил жильё за ${fmtUsd(price)}: взнос ${fmtUsd(down)}, ипотека ${fmtUsd(price - down)} под ${c.mortgageRate.toStringAsFixed(1)}% '
+        'Купил жильё за ${fmtUsd(price)}: взнос ${fmtUsd(down)}, ипотека ${fmtUsd(price - down)} под ${effectiveMortgageRate.toStringAsFixed(1)}% '
         '(платёж ${fmtUsd(payment)}/мес, PTI ${(pti * 100).round()}%). Владение ${fmtUsd(price * Balance.homeOwnershipCostPct / 100 / 12)}/мес, аренда больше не нужна.',
         'milestone'));
     _checkEnd();
@@ -2476,6 +2564,101 @@ class GameState {
     addBusiness(kind, price);
     goodDecisions++;
     return true;
+  }
+
+  /// Купить готовый бизнес по особой цене и с временным бустом прибыли (v1.0: франшиза).
+  bool buyBusinessDeal(BusinessKind kind, double price, {double boostPct = 0, int boostMonths = 0}) {
+    if (!buyBusinessAt(kind, price)) return false;
+    final b = businesses.last;
+    if (boostPct != 0 && boostMonths > 0) {
+      b.boostPct = boostPct;
+      b.boostMonths = boostMonths;
+    }
+    return true;
+  }
+
+  /// Индекс бизнеса с максимальной ожидаемой месячной прибылью (-1 — портфель пуст).
+  int get bestBusinessIndex {
+    var best = -1;
+    var bestProfit = -1.0;
+    for (var i = 0; i < businesses.length; i++) {
+      final p = businessExpectedMonthly(businesses[i], withBoost: false);
+      if (p > bestProfit) {
+        bestProfit = p;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  /// Венчурный раунд (v1.0, g_venture_round): инвестор получает долю dealsVentureStakeShare
+  /// по оценке dealsVentureProfitMultiple × месячной прибыли; деньги — на счёт, доля
+  /// инвестора навсегда уменьшает прибыль бизнеса. Возвращает привлечённую сумму.
+  double raiseVenture({int? index}) {
+    if (businesses.isEmpty) return 0;
+    final i = index ?? bestBusinessIndex;
+    if (i < 0 || i >= businesses.length) return 0;
+    final b = businesses[i];
+    final stake = Balance.dealsVentureStakeShare;
+    if (b.investorStake + stake > 1.0 + 1e-9) return 0;
+    final valuation = Balance.dealsVentureProfitMultiple * businessExpectedMonthly(b, withBoost: false);
+    final proceeds = valuation * stake;
+    if (proceeds <= 0.01) return 0;
+    b.investorStake = (b.investorStake + stake).clamp(0.0, 1.0).toDouble();
+    cash += proceeds;
+    log.add(GameLogEntry(
+        month,
+        'Венчурный раунд: «${b.kind.ruName}» оценён в ${fmtUsd(valuation)} (${Balance.dealsVentureProfitMultiple.toStringAsFixed(0)}× месячной прибыли); '
+        'за долю ${(stake * 100).round()}% инвестор внёс ${fmtUsd(proceeds)} на счёт. Доля инвестора: ${(b.investorStake * 100).round()}%.',
+        'income'));
+    return proceeds;
+  }
+
+  /// Продажа бизнеса [index] по мультипликатору [multiple] (по умолчанию dealsBusinessSaleMultiple)
+  /// к ожидаемой месячной прибыли; налог на прирост капитала — с превышения цены над вложенным.
+  double sellBusiness(int index, {double? multiple}) {
+    if (index < 0 || index >= businesses.length) return 0;
+    final b = businesses[index];
+    final m = multiple ?? Balance.dealsBusinessSaleMultiple;
+    final price = m * businessExpectedMonthly(b, withBoost: false);
+    final gain = math.max(0.0, price - b.value);
+    final tax = gain * capitalGainsTaxRate;
+    final net = price - tax;
+    cash += net;
+    businesses.removeAt(index);
+    log.add(GameLogEntry(
+        month,
+        'Продан бизнес «${b.kind.ruName}»: ${fmtUsd(price)} (${m.toStringAsFixed(0)}× месячной прибыли), налог на прирост ${fmtUsd(tax)}, на счёт ${fmtUsd(net)}.',
+        'action'));
+    return net;
+  }
+
+  /// Флип недвижимости (v1.0, g_flip): купить объект с дисконтом dealsFlipDiscountShare
+  /// и продать через dealsFlipHoldMonths месяцев за +dealsFlipProfitPct%.
+  bool startFlip() {
+    if (flipValue > 0.01 || flipMonths > 0) return false;
+    final price = homePrice * Balance.dealsFlipDiscountShare;
+    if (price <= 1 || cash + 1e-6 < price) return false;
+    cash -= price;
+    flipValue = price * (1 + Balance.dealsFlipProfitPct / 100);
+    flipMonths = Balance.dealsFlipHoldMonths;
+    log.add(GameLogEntry(
+        month,
+        'Флип: объект куплен за ${fmtUsd(price)} (дисконт ${((1 - Balance.dealsFlipDiscountShare) * 100).round()}% от цены ${fmtUsd(homePrice)}); '
+        'продажа через $flipMonths мес. за ${fmtUsd(flipValue)}.',
+        'action'));
+    return true;
+  }
+
+  void _tickFlip() {
+    if (flipValue <= 0.01 || flipMonths <= 0) return;
+    flipMonths--;
+    if (flipMonths == 0) {
+      final amount = flipValue;
+      flipValue = 0;
+      cash += amount;
+      log.add(GameLogEntry(month, 'Флип продан: +${fmtUsd(amount)} на счёт.', 'income'));
+    }
   }
   /// Доступна ли благотворительность сейчас (кулдаун 6 мес и хватает наличных).
   int get charityCooldownLeft => math.max(0, Balance.charityCooldownMonths - (month - lastCharityMonth));
@@ -2775,6 +2958,7 @@ class GameState {
   void _boardPaydayExpanded() {
     month++;
     actionsLeft = Balance.actionsPerMonth;
+    _tickCycle();
     final openWorth = netWorth; // капитал на начало месяца (мост отчёта v0.8)
     final ia = c.inflation;
     final inflMonth = math.pow(1 + ia / 100, 1 / 12).toDouble();
@@ -2847,7 +3031,7 @@ class GameState {
     var revalStocks = 0.0;
     if (stocks > 0) {
       final before = stocks;
-      final mu = c.stockReturn / 100 / 12;
+      final mu = c.stockReturn / 100 / 12 * cycleStockReturnMult;
       final sigma = (c.stockVolatility / 100) / math.sqrt(12);
       stocks = math.max(0, stocks * (1 + mu + sigma * _randn()));
       revalStocks = stocks - before;
@@ -2927,7 +3111,7 @@ class GameState {
     // 3.4. Проценты по потреб. долгу и ипотеке — каскадом, как в классике.
     var legacyInterest = 0.0;
     if (consumerDebt > 0.01 || mortgageDebt > 0.01) {
-      legacyInterest = consumerDebt * c.lendingRate / 100 / 12 + mortgageDebt * c.mortgageRate / 100 / 12;
+      legacyInterest = consumerDebt * c.lendingRate / 100 / 12 + mortgageDebt * effectiveMortgageRate / 100 / 12;
       if (legacyInterest > 0.01) {
         spend(legacyInterest, reason: 'проценты по кредитам');
         if (unpaidBills > 0.01) _missedThisMonth.add('bills');
@@ -2990,6 +3174,7 @@ class GameState {
     _settleFriendLoan();
     _tickPayCut();
     _tickExpenseShock();
+    _tickFlip();
     _closeMonthFlows();
 
     // 6. Статистика качества решений (как в классике).
@@ -3052,42 +3237,48 @@ class GameState {
   // ---------- Завершение ----------
   void _checkEnd() {
     if (finished) return;
-    if (expanded) {
-      // Расширенный режим: банкротство — только 2 месяца просрочек подряд
-      // (без «плавающего» порога долга); свобода — пассив покрывает обязательные
-      // расходы и платежи и ≥ freedomStableMonths месяцев подряд без просрочек.
-      if (overdueMonths >= Balance.bankruptcyOverdueMonths) {
-        bankrupt = true;
-        _finish(freedom: false, bankrupt: true, reason: 'bankrupt_overdue');
-        return;
-      }
-      if (passiveIncome >= freedomTarget && freedomTarget > 0 && month >= 1 && stableMonths >= Balance.freedomStableMonths) {
-        freedom = true;
-        _finish(freedom: true, bankrupt: false, reason: 'freedom');
-      }
-      return;
-    }
+    // Банкротство: 2 просрочки подряд (оба режима); в классике ещё и долг > 12 годовых доходов.
     if (overdueMonths >= Balance.bankruptcyOverdueMonths) {
       bankrupt = true;
       _finish(freedom: false, bankrupt: true, reason: 'bankrupt_overdue');
       return;
     }
-    if (consumerDebt + bankLoan > maxConsumerDebt) {
+    if (!expanded && consumerDebt + bankLoan > maxConsumerDebt) {
       bankrupt = true;
       _finish(freedom: false, bankrupt: true, reason: 'bankrupt');
       return;
     }
-    if (passiveIncome >= monthlyExpenses && monthlyExpenses > 0 && month >= 1) {
-      freedom = true;
+    if (month < 1) return;
+    // Особая цель «выжить» (КНДР): подушка в валюте ≥ survivalPillowMonths расходов и нет долгов.
+    if (survivalGoal) {
+      final target = monthlyExpenses * Balance.survivalPillowMonths;
+      if (target > 0 && gold + 1e-6 >= target && totalDebt < 1.0) {
+        _finish(freedom: true, bankrupt: false, reason: 'survival');
+      }
+      return;
+    }
+    // Свобода (v1.0): единое правило для обоих режимов — пассивный доход покрывает
+    // обязательные расходы (в expanded — расходы и платежи) и stableMonths подряд без просрочек.
+    final covered = expanded
+        ? (passiveIncome >= freedomTarget && freedomTarget > 0)
+        : (passiveIncome >= monthlyExpenses && monthlyExpenses > 0);
+    if (covered && stableMonths >= Balance.baseFreedomStableMonths) {
       _finish(freedom: true, bankrupt: false, reason: 'freedom');
     }
   }
 
-  /// Подвести итоги после 24-го месяца (когда игрок закончил действия).
+  /// Подвести итоги после рубежа monthsTarget: в открытом горизонте (openEnded) — это
+  /// добровольный финал «выход по решению игрока» (quit); в спринте (openEnded = 0) — «time».
   void finishTime() {
     if (finished) return;
-    if (!isTimeUp) return;
-    _finish(freedom: false, bankrupt: false, reason: 'time');
+    if (month < monthsTarget) return;
+    _finish(freedom: false, bankrupt: false, reason: openEnded ? 'quit' : 'time');
+  }
+
+  /// Завершить партию по решению игрока в любой месяц (третий финал, reason = 'quit').
+  void finishVoluntary() {
+    if (finished) return;
+    _finish(freedom: false, bankrupt: false, reason: 'quit');
   }
 
   void _finish({required bool freedom, required bool bankrupt, required String reason}) {
@@ -3097,11 +3288,14 @@ class GameState {
     finishReason = reason;
     finished = true;
     if (freedom) {
+      if (freedomMonth == 0) freedomMonth = month;
       log.add(GameLogEntry(
           month,
-          expanded
-              ? '★ Пассивный доход ${fmtUsd(passiveIncome)} ≥ обязательных расходов и платежей ${fmtUsd(freedomTarget)} · $stableMonths мес. без просрочек — финансовая свобода!'
-              : '★ Пассивный доход ${fmtUsd(passiveIncome)} ≥ расходов ${fmtUsd(monthlyExpenses)} — финансовая свобода!',
+          reason == 'survival'
+              ? '★ Цель «выжить»: подушка в валюте ${fmtUsd(gold)} ≥ ${Balance.survivalPillowMonths} мес. расходов (${fmtUsd(monthlyExpenses * Balance.survivalPillowMonths)}) и нет долгов — победа на $month-м месяце!'
+              : expanded
+                  ? '★ Пассивный доход ${fmtUsd(passiveIncome)} ≥ обязательных расходов и платежей ${fmtUsd(freedomTarget)} · $stableMonths мес. без просрочек — финансовая свобода на $month-м месяце!'
+                  : '★ Пассивный доход ${fmtUsd(passiveIncome)} ≥ расходов ${fmtUsd(monthlyExpenses)} · $stableMonths мес. без просрочек — финансовая свобода на $month-м месяце!',
           'milestone'));
     } else if (bankrupt) {
       log.add(GameLogEntry(
@@ -3110,6 +3304,8 @@ class GameState {
               ? '✕ Две просрочки подряд — банкротство.'
               : '✕ Долг (потреб. + банк) превысил ${Balance.bankruptcyDebtToIncome.round()} годовых доходов — банкротство.',
           'milestone'));
+    } else if (reason == 'quit') {
+      log.add(GameLogEntry(month, '■ Партия завершена по решению игрока: $month мес., капитал ${fmtUsd(netWorth)}.', 'milestone'));
     } else if (reason == 'time') {
       log.add(GameLogEntry(month, '■ $monthsTarget месяца позади. Итог подведён.', 'milestone'));
     }
@@ -3542,8 +3738,7 @@ class GameState {
           EventChoice(
             'Купить (${fmtUsd(price)})',
             (g) {
-              final a = math.min(price, g.cash);
-              if (a < price * 0.99) {
+              if (g.cash + 1e-6 < price) {
                 g.log.add(GameLogEntry(g.month, 'Не хватило денег на квартиру.', 'info'));
                 return;
               }

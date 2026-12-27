@@ -1,8 +1,8 @@
 {
   "meta": {
-    "version": "0.9",
-    "updatedAt": "2026-12-26",
-    "note": "Единый источник констант «ФинБег» (v0.9). Правка здесь → node tools/gen-balance.mjs [--check] → app/lib/data/balance_data.dart + docs/balance.js. units фиксирует единицы каждой константы (полнота проверяется генератором); events.cardWeights — веса карточек (ядро §4: 20/15/…, сумма 100 в категории; ситуативные — меньше); cards — параметры 18 карточек §4; skills.check* — формула проверки навыка; car — авто; credit — аннуитет и сроки 3/6/12; business — 7 видов; expansion — «Расширенные финансы»."
+    "version": "1.0",
+    "updatedAt": "2026-12-27",
+    "note": "Единый источник констант «ФинБег» (v1.0). Правка здесь → node tools/gen-balance.mjs [--check] → app/lib/data/balance_data.dart + docs/balance.js. units фиксирует единицы каждой константы; events.cardWeights — веса карточек; cycle — экономический цикл; deals — сделки с плечом; cards — 18 карточек §4; car — авто; expansion — «Расширенные финансы»."
   },
   "units": {
     "legend": {
@@ -130,6 +130,26 @@
       "credit.rateFloorMult": "multiplier",
       "credit.rateRiskMultPerDti": "multiplier",
       "credit.skillRateDiscountMax": "share",
+      "cycle.bottomBuyDiscountPct": "percent",
+      "cycle.bustBusinessMult": "multiplier",
+      "cycle.bustStockMult": "multiplier",
+      "cycle.enabled": "count",
+      "cycle.growthBusinessMult": "multiplier",
+      "cycle.growthStockMult": "multiplier",
+      "cycle.peakRentalMult": "multiplier",
+      "cycle.phaseMonths": "months",
+      "deals.businessSaleMultiple": "multiplier",
+      "deals.consumerLoanTermMonths": "months",
+      "deals.flipDiscountShare": "share",
+      "deals.flipHoldMonths": "months",
+      "deals.flipProfitPct": "percent",
+      "deals.franchisePriceMult": "multiplier",
+      "deals.mortgageLtvShare": "share",
+      "deals.mortgageTermMonths": "months",
+      "deals.refinanceFeeShare": "share",
+      "deals.subletCapShare": "share",
+      "deals.ventureProfitMultiple": "multiplier",
+      "deals.ventureStakeShare": "share",
       "events.cardWeights": "weight",
       "events.cooldown": "count",
       "events.depositFeeShare": "share",
@@ -237,12 +257,18 @@
       "tax.passiveTaxRateShare": "share",
       "tax.stepPp": "percent",
       "time.actionsPerMonth": "count",
-      "time.monthsTarget": "months"
+      "time.freedomStableMonths": "months",
+      "time.monthsTarget": "months",
+      "time.openEnded": "count",
+      "time.survivalPillowMonths": "months"
     }
   },
   "time": {
     "monthsTarget": 24,
-    "actionsPerMonth": 2
+    "actionsPerMonth": 3,
+    "openEnded": 1,
+    "freedomStableMonths": 3,
+    "survivalPillowMonths": 3
   },
   "expenses": {
     "baseShare": 0.6,
@@ -253,10 +279,10 @@
     "maxLevel": 10,
     "startSkillPoints": 20,
     "startSkillStep": 0.5,
-    "studyPriceBase": 0.15,
-    "studyPricePerLevel": 0.005,
-    "studyPriceMax": 0.2,
-    "careerStudySalaryBonusPct": 1.5,
+    "studyPriceBase": 0.09,
+    "studyPricePerLevel": 0.003,
+    "studyPriceMax": 0.12,
+    "careerStudySalaryBonusPct": 3.0,
     "careerAnnualGrowthPct": 8,
     "negotiationBaseThreshold": 6,
     "genderNegotiationPenalty": 1.5,
@@ -309,18 +335,18 @@
     "worldInflationAnchorPct": 2
   },
   "assets": {
-    "stockDividendPct": 2,
+    "stockDividendPct": 4.5,
     "stockUnitPricePct": 5,
     "tradeStepShare": 0.05,
-    "rentalVacancyPct": 7,
-    "rentalRepairPct": 1,
+    "rentalVacancyPct": 4,
+    "rentalRepairPct": 0.8,
     "homeOwnershipCostPct": 1.2,
-    "saleSpreadStocksPct": 5,
+    "saleSpreadStocksPct": 2,
     "saleSpreadGoldPct": 3,
-    "saleSpreadRentalPct": 10,
-    "saleSpreadBusinessPct": 15,
-    "depositWithdrawPenaltyPct": 1,
-    "depositBonusCapPct": 4,
+    "saleSpreadRentalPct": 7,
+    "saleSpreadBusinessPct": 10,
+    "depositWithdrawPenaltyPct": 0.5,
+    "depositBonusCapPct": 2,
     "charityShareIncome": 0.15,
     "charityCooldownMonths": 6,
     "charityCharisma": 0.1,
@@ -352,11 +378,11 @@
   },
   "score": {
     "weights": {
-      "freedom": 0.4,
+      "freedom": 0.45,
       "capital": 0.2,
       "cushion": 0.1,
       "skills": 0.1,
-      "time": 0.05,
+      "time": 0,
       "decisions": 0.15
     },
     "capitalScaleAnnualIncomes": 12,
@@ -368,22 +394,22 @@
   },
   "business": {
     "priceMonths": [
-      0.8,
-      1.4,
-      2,
+      1.0,
+      1.7,
       2.4,
-      2.6,
-      4.6,
-      1.6
+      2.9,
+      3.1,
+      5.5,
+      1.9
     ],
     "baseMonthlyPct": [
-      6.5,
-      6,
-      6.5,
-      7.5,
-      5.8,
-      6,
-      8
+      4.0,
+      3.6,
+      4.0,
+      4.6,
+      3.4,
+      3.6,
+      5.0
     ],
     "monthlySigmaPct": [
       0.8,
@@ -395,22 +421,22 @@
       5
     ],
     "minMonthlyPct": [
-      4.5,
+      2.6,
+      -6,
+      -3,
       -4,
-      -1,
-      -2,
-      3.5,
-      -2.5,
-      -5
+      1.9,
+      -4.5,
+      -9
     ],
     "maxMonthlyPct": [
-      8.5,
-      11.5,
-      10.5,
-      12,
-      6.8,
-      10.5,
-      18
+      5.4,
+      8.0,
+      7.2,
+      8.2,
+      4.5,
+      7.2,
+      13.0
     ],
     "skillBonusPct": [
       0.15,
@@ -509,25 +535,38 @@
       "g_breakdown": 10,
       "g_business_breakdown": 5,
       "g_business_contract": 5,
+      "g_buy_existing_biz": 8,
       "g_car_job": 15,
       "g_course": 8,
       "g_credit_offer": 16,
       "g_deposit_fee": 8,
       "g_deposit_offer": 20,
       "g_deposit_promo": 15,
+      "g_dividend_cut": 8,
       "g_dividends": 15,
+      "g_expropriation": 4,
       "g_festival": 6,
+      "g_flip": 6,
+      "g_franchise_offer": 6,
       "g_friend": 16,
       "g_grant": 15,
+      "g_housing_bubble": 8,
       "g_inflation": 15,
+      "g_inheritance": 6,
+      "g_ipo": 4,
       "g_job_bonus": 6,
       "g_job_offer": 8,
+      "g_key_employee": 6,
       "g_landlord_good": 6,
+      "g_lawsuit": 6,
+      "g_market_crash": 10,
       "g_medical": 20,
+      "g_mortgage_reset": 8,
       "g_networking": 6,
       "g_paycut": 18,
       "g_pyramid": 8,
       "g_raise": 20,
+      "g_rate_hike": 10,
       "g_rent": 6,
       "g_rent_repair": 6,
       "g_rent_vacancy": 6,
@@ -535,6 +574,9 @@
       "g_sidejob": 15,
       "g_stock_drop": 15,
       "g_supplier_discount": 20,
+      "g_tax_refund": 8,
+      "g_venture_round": 6,
+      "g_wedding": 6,
       "in_offer": 8,
       "in_scam": 8,
       "jp_bonus": 8,
@@ -634,8 +676,40 @@
     "sidejobInitiativeThreshold": 5.0,
     "sidejobInitiativeBonusShare": 0.2
   },
+  "cycle": {
+    "enabled": 1,
+    "phaseMonths": 20,
+    "growthStockMult": 1.4,
+    "growthBusinessMult": 1.2,
+    "peakRentalMult": 1.2,
+    "bustBusinessMult": 0.75,
+    "bustStockMult": 0.6,
+    "bottomBuyDiscountPct": 25
+  },
+  "deals": {
+    "mortgageLtvShare": 0.8,
+    "mortgageTermMonths": [
+      60,
+      120,
+      180
+    ],
+    "refinanceFeeShare": 0.01,
+    "ventureStakeShare": 0.2,
+    "ventureProfitMultiple": 18,
+    "franchisePriceMult": 1.15,
+    "businessSaleMultiple": 14,
+    "flipDiscountShare": 0.7,
+    "flipHoldMonths": 6,
+    "flipProfitPct": 18,
+    "subletCapShare": 0.5,
+    "consumerLoanTermMonths": [
+      6,
+      18,
+      36
+    ]
+  },
   "expansion": {
-    "rulesetVersion": 3,
+    "rulesetVersion": 4,
     "ratingStart": 55,
     "ratingMax": 100,
     "ratingBaseBonus": 1,
