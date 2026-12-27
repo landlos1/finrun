@@ -1,0 +1,23 @@
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+const click = async (x, y) => {
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+};
+await send('Page.navigate', { url: 'http://127.0.0.1:8791/?v=' + Date.now() });
+await sleep(9000);
+await shot('m_01_home.png');
+await click(195, 800);
+await sleep(1500);
+await shot('m_02_character.png');
+await click(290, 130);
+await sleep(700);
+await click(195, 780);
+await sleep(2600);
+await shot('m_03_board.png');
+await click(195, 748);
+await sleep(350);
+await shot('m_04_rolling.png');
+await sleep(1400);
+await shot('m_05_card.png');
+return 'ok';

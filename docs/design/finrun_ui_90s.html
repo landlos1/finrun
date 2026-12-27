@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>ФинБег — визуал для Android (стиль настольной игры 90-х)</title>
+<style>
+/* ---------- ШРИФТЫ ---------- */
+@font-face{font-family:'Russo';src:url('fonts/RussoOne-Regular.ttf') format('truetype');}
+@font-face{font-family:'Underdog';src:url('fonts/Underdog-Regular.ttf') format('truetype');}
+@font-face{font-family:'RMM';src:url('fonts/RubikMonoOne-Regular.ttf') format('truetype');}
+@font-face{font-family:'Rubik';src:url('fonts/Rubik-Variable.ttf') format('truetype');font-weight:100 900;}
+
+/* ---------- ПЕРЕМЕННЫЕ ---------- */
+:root{
+  --paper:#F2E2BE; --paper2:#E7D2A6; --paper3:#DCC48F;
+  --ink:#1A140C;
+  --red:#D7263D; --red2:#A81B30;
+  --navy:#1F4E8C; --navy2:#143561;
+  --gold:#F0B429; --gold2:#C98A0B;
+  --teal:#1E8E7E; --teal2:#12665B;
+  --pink:#D9557E; --pink2:#A83660;
+  --orange:#E07A1F;
+  --green:#3B8C3B;
+  --purple:#6C3FA6;
+  --sh:5px 5px 0 rgba(26,20,12,.92);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#15130f}
+body{
+  font-family:'Rubik',sans-serif;
+  color:#f0e6d0;
+  padding:48px 40px 80px;
+  background-image:
+    radial-gradient(circle at 20% 10%, rgba(255,255,255,.05), transparent 40%),
+    repeating-linear-gradient(45deg, rgba(255,255,255,.02) 0 2px, transparent 2px 12px);
+}
+
+/* ---------- ШАПКА СТРАНИЦЫ ---------- */
+.page-head{max-width:1760px;margin:0 auto 34px;}
+.page-head h1{
+  font-family:'Russo',sans-serif;font-size:34px;letter-spacing:.5px;
+  color:var(--gold); text-shadow:3px 3px 0 #000;
+}
+.page-head p{color:#a99f8a;margin-top:6px;font-size:14px;letter-spacing:.3px}
+.page-head .rule{height:4px;background:repeating-linear-gradient(90deg,var(--red) 0 26px, var(--gold) 26px 52px, var(--navy) 52px 78px);margin-top:14px;border-radius:2px}
+
+.screens{display:flex;flex-wrap:wrap;gap:46px;max-width:1760px;margin:0 auto;align-items:flex-start}
+
+.screen-wrap{display:flex;flex-direction:column;gap:12px}
+.screen-cap{font-family:'Russo',sans-serif;font-size:13px;letter-spacing:2px;color:#c9b88f;text-transform:uppercase}
+.screen-cap b{color:var(--gold)}
+
+/* ---------- РАМКА ТЕЛЕФОНА ---------- */
+.frame{
+  width:390px;height:844px;position:relative;overflow:hidden;
+  border-radius:38px;border:7px solid #0c0a07;
+  background:var(--paper);
+  box-shadow:0 0 0 2px #3a3226, 16px 18px 0 rgba(0,0,0,.55);
+  background-image:
+    repeating-linear-gradient(0deg, rgba(120,90,40,.045) 0 1px, transparent 1px 3px);
+}
+.screen{position:absolute;inset:0;display:flex;flex-direction:column;font-family:'Rubik',sans-serif;color:var(--ink)}
+
+/* статус-бар */
+.statusbar{
+  height:26px;display:flex;align-items:center;justify-content:space-between;
+  padding:0 16px;font-size:10px;font-weight:700;letter-spacing:.4px;
+  background:#efe0bc;border-bottom:2px solid rgba(26,20,12,.25);
+  font-family:'Rubik',sans-serif;
+}
+.statusbar .right{display:flex;gap:6px;align-items:center}
+.batt{width:18px;height:9px;border:1.5px solid var(--ink);border-radius:2px;position:relative}
+.batt:after{content:"";position:absolute;inset:1.5px;width:9px;background:var(--ink)}
+.sig{display:flex;gap:2px;align-items:flex-end;height:9px}
+.sig i{width:2.5px;background:var(--ink);display:block}
+.sig i:nth-child(1){height:3px}.sig i:nth-child(2){height:5px}.sig i:nth-child(3){height:7px}.sig i:nth-child(4){height:9px}
+
+/* ---------- ЭКРАН 1: ВЫБОР СТРАНЫ ---------- */
+.hdr{display:flex;align-items:center;justify-content:space-between;padding:10px 14px 6px}
+.logo{font-family:'Russo',sans-serif;font-size:24px;letter-spacing:1px;color:var(--red);
+  text-shadow:2.5px 2.5px 0 var(--ink);line-height:1}
+.logo small{display:block;font-family:'Rubik';font-size:8px;letter-spacing:2.6px;color:var(--ink);text-shadow:none;margin-top:3px;font-weight:800}
+.hdr .ver{font-family:'RMM',sans-serif;font-size:10px;background:var(--ink);color:var(--gold);padding:4px 7px;border-radius:4px;letter-spacing:1px}
+
+.sect-title{display:flex;align-items:center;gap:8px;padding:2px 16px 8px}
+.sect-title span{font-family:'Russo',sans-serif;font-size:15px;letter-spacing:1.2px}
+.sect-title .line{flex:1;height:3px;background:var(--ink);border-radius:2px}
+
+.tabs{display:flex;gap:5px;padding:0 12px 10px}
+.tab{
+  flex:1;text-align:center;font-family:'Russo',sans-serif;font-size:10.5px;letter-spacing:.6px;
+  padding:8px 2px;border:3px solid var(--ink);border-radius:8px;background:var(--paper2);
+  box-shadow:3px 3px 0 rgba(26,20,12,.9);cursor:pointer;
+}
+.tab.on{background:var(--red);color:#fff;box-shadow:3px 3px 0 var(--ink)}
+.tab small{display:block;font-family:'Rubik';font-size:8px;font-weight:800;opacity:.75;margin-top:2px;letter-spacing:.5px}
+
+.country{
+  margin:0 12px 10px;border:3px solid var(--ink);border-radius:12px;background:var(--paper2);
+  box-shadow:var(--sh);display:flex;gap:10px;padding:10px;position:relative;overflow:hidden;
+}
+.country.sel{background:#fdf2d3;border-color:var(--red);box-shadow:5px 5px 0 var(--red2)}
+.country .flag{
+  width:58px;height:58px;border:3px solid var(--ink);border-radius:8px;flex:none;
+  display:flex;align-items:center;justify-content:center;
+  font-family:'RMM',sans-serif;font-size:19px;color:#fff;
+  box-shadow:2px 2px 0 rgba(26,20,12,.8);
+}
+.flag.ch{background:linear-gradient(#D7263D 0 33%, #fff 33% 66%, #D7263D 66%)}
+.flag.ch span{color:#fff;text-shadow:0 0 0 #000,1px 1px 0 #000,-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000}
+.flag.us{background:repeating-linear-gradient(180deg,#B22234 0 6px,#fff 6px 12px)}
+.flag.us span{color:#1F4E8C;text-shadow:1px 1px 0 #fff,-1px -1px 0 #fff}
+.flag.jp{background:#fff}
+.flag.jp span{color:#BC002D}
+.country .info{flex:1;min-width:0}
+.country .name{font-family:'Russo',sans-serif;font-size:16px;letter-spacing:.4px}
+.country .meta{display:flex;gap:8px;margin-top:4px;flex-wrap:wrap}
+.pill{font-family:'Rubik';font-size:9px;font-weight:800;letter-spacing:.4px;padding:3px 6px;border-radius:5px;border:2px solid var(--ink);background:var(--paper)}
+.pill.gold{background:var(--gold)}
+.pill.red{background:var(--red);color:#fff}
+.pill.navy{background:var(--navy);color:#fff}
+.country .stats{display:flex;gap:10px;margin-top:6px}
+.stat-mini{font-size:9px;font-weight:700;letter-spacing:.2px}
+.stat-mini b{display:block;font-family:'RMM';font-size:11px;letter-spacing:0}
+.stat-mini.up b{color:var(--green)}
+.stat-mini.dn b{color:var(--red2)}
+.stars{font-family:'Rubik';font-size:11px;letter-spacing:1px;color:var(--gold2);text-shadow:1px 1px 0 rgba(0,0,0,.3)}
+
+.bigbtn{
+  margin:auto 14px 14px;padding:16px;text-align:center;
+  font-family:'Russo',sans-serif;font-size:18px;letter-spacing:1.6px;
+  background:var(--red);color:#fff;border:3px solid var(--ink);border-radius:12px;
+  box-shadow:0 6px 0 var(--red2), 5px 5px 0 rgba(26,20,12,.9);cursor:pointer;
+}
+.bigbtn:active{transform:translateY(4px);box-shadow:0 2px 0 var(--red2), 5px 5px 0 rgba(26,20,12,.9)}
+
+/* ---------- ЭКРАН 2: ДОСКА ---------- */
+.topbar{display:flex;align-items:center;gap:8px;padding:8px 12px 4px}
+.topbar .logo{font-size:17px;text-shadow:2px 2px 0 var(--ink)}
+.topbar .logo small{font-size:6.5px;letter-spacing:1.8px}
+.topbar .spacer{flex:1}
+.medal{
+  font-family:'RMM',sans-serif;font-size:10px;padding:5px 8px;border-radius:6px;
+  border:2.5px solid var(--ink);background:var(--gold);color:var(--ink);letter-spacing:.6px;
+  box-shadow:2px 2px 0 rgba(26,20,12,.9);
+}
+.medal.dark{background:var(--ink);color:var(--gold)}
+.medal.cash{background:#fff}
+
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:0 12px}
+.tile{
+  border:2.5px solid var(--ink);border-radius:8px;background:var(--paper2);
+  padding:6px 4px;text-align:center;box-shadow:2px 2px 0 rgba(26,20,12,.9);
+}
+.tile .k{font-size:7.5px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;opacity:.75}
+.tile .v{font-family:'RMM',sans-serif;font-size:13px;margin-top:2px}
+.tile.inc .v{color:var(--green)}
+.tile.exp .v{color:var(--red2)}
+.tile.pas .v{color:var(--teal2)}
+.tile.cash{background:var(--gold)}
+
+.goalwrap{padding:8px 12px 4px}
+.goalbar{
+  position:relative;height:22px;border:2.5px solid var(--ink);border-radius:6px;
+  background:#fff8e6;overflow:hidden;
+  box-shadow:2px 2px 0 rgba(26,20,12,.9);
+}
+.goalbar .fill{position:absolute;inset:0;width:30%;background:repeating-linear-gradient(45deg,var(--teal) 0 8px,var(--teal2) 8px 16px)}
+.goalbar span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  font-family:'Russo',sans-serif;font-size:10px;letter-spacing:1.4px;color:var(--ink);
+  text-shadow:0 1px 0 rgba(255,255,255,.8)}
+
+.board{
+  position:relative;
+  display:grid;grid-template-columns:repeat(6,1fr);grid-template-rows:repeat(6,1fr);
+  gap:4px;padding:8px 10px 0;flex:none;aspect-ratio:1/1;
+}
+.cell{
+  border:2.5px solid var(--ink);border-radius:6px;position:relative;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  box-shadow:2px 2px 0 rgba(26,20,12,.75);overflow:hidden;
+}
+.cell .ico{font-size:15px;line-height:1;font-family:'Russo',sans-serif}
+.cell .lbl{font-family:'Rubik';font-size:6px;font-weight:900;letter-spacing:.2px;text-align:center;line-height:1.05}
+.c-pay{background:linear-gradient(180deg,#FFD75E,#F0B429)}
+.c-deal{background:linear-gradient(180deg,#2BA391,#1E8E7E);color:#fff}
+.c-event{background:linear-gradient(180deg,#E8524B,#D7263D);color:#fff}
+.c-dood{background:linear-gradient(180deg,#E8759A,#D9557E);color:#fff}
+.c-market{background:linear-gradient(180deg,#2C5EA0,#1F4E8C);color:#fff}
+
+.center{
+  grid-area:2/2/6/6;border:3px solid var(--ink);border-radius:12px;
+  background:
+    repeating-conic-gradient(from 0deg at 50% 50%, #FBE3A0 0 9deg, #F3CE72 9deg 18deg);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  position:relative;overflow:hidden;box-shadow:inset 0 0 0 4px rgba(26,20,12,.12);
+}
+.center .sun{
+  position:absolute;width:250px;height:250px;border-radius:50%;
+  border:3px dashed rgba(26,20,12,.25);
+}
+.center .die{
+  width:74px;height:74px;border:4px solid var(--ink);border-radius:14px;background:#fff;
+  box-shadow:0 5px 0 var(--ink), 6px 6px 0 rgba(26,20,12,.25);
+  display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);
+  padding:8px;gap:3px;transform:rotate(-6deg);
+}
+.die i{width:13px;height:13px;border-radius:50%;background:var(--ink);justify-self:center;align-self:center}
+.center .rolltxt{font-family:'Russo',sans-serif;font-size:13px;letter-spacing:1px;color:var(--ink);
+  background:#fff;border:2.5px solid var(--ink);border-radius:6px;padding:3px 9px;box-shadow:2px 2px 0 rgba(26,20,12,.8)}
+.center .hint{font-size:8px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;opacity:.7}
+
+.token{
+  position:absolute;width:26px;height:26px;border-radius:50%;
+  background:var(--red);border:2.5px solid var(--ink);color:#fff;
+  display:flex;align-items:center;justify-content:center;font-family:'Russo';font-size:11px;
+  box-shadow:0 3px 0 rgba(26,20,12,.7);z-index:5;
+}
+
+.log{margin:0 12px;border:2.5px solid var(--ink);border-radius:8px;background:var(--paper2);padding:6px 8px;box-shadow:2px 2px 0 rgba(26,20,12,.9);font-size:8.5px;font-weight:700;line-height:1.45}
+.log b{font-family:'Russo';font-size:8px;letter-spacing:.6px}
+.log div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.assets{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:0 12px;margin-top:auto}
+.asset{border:2.5px solid var(--ink);border-radius:8px;background:#fff8e6;padding:5px 3px;text-align:center;box-shadow:2px 2px 0 rgba(26,20,12,.9)}
+.asset .ak{font-size:7px;font-weight:900;letter-spacing:.5px;text-transform:uppercase;opacity:.65}
+.asset .av{font-family:'RMM';font-size:11px;margin-top:2px}
+.asset.off{opacity:.5;border-style:dashed;box-shadow:none}
+.ticker{
+  margin:8px 12px 0;border:2.5px solid var(--ink);border-radius:6px;background:#fff8e6;
+  font-size:9px;font-weight:800;letter-spacing:.3px;padding:5px 8px;
+  display:flex;gap:6px;align-items:center;box-shadow:2px 2px 0 rgba(26,20,12,.9);
+}
+.ticker b{color:var(--red2)}
+
+.rollbtn{
+  margin:10px 12px 8px;padding:15px;text-align:center;
+  font-family:'Russo',sans-serif;font-size:19px;letter-spacing:2px;
+  background:var(--gold);color:var(--ink);border:3px solid var(--ink);border-radius:12px;
+  box-shadow:0 6px 0 var(--gold2), 5px 5px 0 rgba(26,20,12,.9);
+}
+.rollbtn small{display:block;font-family:'Rubik';font-size:8.5px;font-weight:800;letter-spacing:1.2px;opacity:.7;margin-top:2px}
+
+.nav{display:flex;border-top:3px solid var(--ink);background:var(--paper2)}
+.nav div{
+  flex:1;text-align:center;padding:7px 0 9px;font-family:'Russo';font-size:8.5px;letter-spacing:.6px;
+  border-right:2px solid rgba(26,20,12,.25);
+}
+.nav div:last-child{border-right:none}
+.nav div.on{background:var(--ink);color:var(--gold)}
+.nav div .n{display:block;font-size:13px;line-height:1.2}
+
+/* ---------- ЭКРАН 3: КАРТОЧКА СОБЫТИЯ ---------- */
+.dim{position:absolute;inset:0;background:rgba(26,20,12,.72)}
+.eventcard{
+  position:absolute;left:16px;right:16px;top:110px;
+  border:4px solid var(--ink);border-radius:16px;background:var(--paper);
+  box-shadow:8px 8px 0 rgba(0,0,0,.55);overflow:hidden;
+}
+.ec-top{
+  background:var(--red);color:#fff;padding:8px 14px;display:flex;justify-content:space-between;align-items:center;
+  border-bottom:4px solid var(--ink);
+}
+.ec-top .t{font-family:'Russo';font-size:11px;letter-spacing:2px}
+.ec-top .n{font-family:'RMM';font-size:9px;letter-spacing:1px;opacity:.9}
+.ec-body{padding:14px}
+.ec-title{font-family:'Russo';font-size:22px;line-height:1.05;letter-spacing:.3px;margin-bottom:8px}
+.ec-text{font-family:'Underdog',sans-serif;font-size:14px;line-height:1.35;color:#2a2216}
+.ec-rule{height:3px;background:repeating-linear-gradient(90deg,var(--ink) 0 6px, transparent 6px 12px);margin:12px 0}
+.opt{
+  border:3px solid var(--ink);border-radius:10px;padding:10px 12px;margin-bottom:8px;
+  background:#fff8e6;box-shadow:3px 3px 0 rgba(26,20,12,.85);
+  display:flex;justify-content:space-between;align-items:center;gap:8px;
+}
+.opt .ot{font-family:'Rubik';font-weight:800;font-size:12.5px;letter-spacing:.1px}
+.opt .oc{font-family:'RMM';font-size:11px;color:var(--red2);white-space:nowrap}
+.opt.best{background:var(--teal);color:#fff}
+.opt.best .oc{color:#fff}
+.opt.locked{opacity:.55;background:#e6d7b6}
+.opt.locked .ot:after{content:"  · ЗАКРЫТО"}
+.opt .sub{font-size:9.5px;font-weight:700;opacity:.7;margin-top:2px}
+
+/* ---------- ЭКРАН 4: ИТОГИ ---------- */
+.res-head{padding:16px 16px 4px;text-align:center}
+.res-head .k{font-family:'Russo';font-size:11px;letter-spacing:3px;color:var(--red2)}
+.res-head .v{font-family:'Russo';font-size:30px;line-height:1;margin-top:4px;letter-spacing:.5px;text-shadow:2px 2px 0 rgba(240,180,41,.9)}
+.score-ring{
+  width:150px;height:150px;margin:8px auto;border-radius:50%;position:relative;
+  background:conic-gradient(var(--teal) 0 78%, var(--paper3) 78% 100%);
+  border:4px solid var(--ink);box-shadow:5px 5px 0 rgba(26,20,12,.9);
+  display:flex;align-items:center;justify-content:center;
+}
+.score-ring:before{content:"";position:absolute;inset:14px;border-radius:50%;background:var(--paper);border:3px solid var(--ink)}
+.score-ring .num{position:relative;font-family:'RMM';font-size:38px;line-height:1}
+.score-ring .of{position:relative;font-family:'Russo';font-size:10px;letter-spacing:2px;margin-top:-4px}
+.score-ring .wrap{position:relative;display:flex;flex-direction:column;align-items:center}
+
+.badges{display:flex;gap:6px;padding:4px 14px 8px}
+.badge{
+  flex:1;text-align:center;border:2.5px solid var(--ink);border-radius:8px;padding:7px 2px;
+  background:var(--gold);box-shadow:2px 2px 0 rgba(26,20,12,.9);
+}
+.badge.off{background:#e2d3b2;color:#7a6b4d;opacity:.8}
+.badge .b{font-size:14px;line-height:1}
+.badge .t{font-family:'Russo';font-size:7px;letter-spacing:.4px;margin-top:3px}
+
+.skills{padding:0 14px}
+.skill{display:flex;align-items:center;gap:7px;margin-bottom:5px}
+.skill .sn{width:98px;font-size:9.5px;font-weight:800;letter-spacing:.2px}
+.skill .bar{flex:1;height:14px;border:2.5px solid var(--ink);border-radius:4px;background:#fff8e6;overflow:hidden}
+.skill .bar i{display:block;height:100%;background:repeating-linear-gradient(45deg,var(--purple) 0 6px,#8b5cc4 6px 12px)}
+.skill .sv{font-family:'RMM';font-size:10px;width:26px;text-align:right}
+
+.diary{margin:6px 14px 0;border:2.5px solid var(--ink);border-radius:8px;background:#fff8e6;padding:9px 10px;box-shadow:3px 3px 0 rgba(26,20,12,.85)}
+.diary .dh{font-family:'Russo';font-size:9px;letter-spacing:1.6px;margin-bottom:5px}
+.diary li{list-style:none;font-size:10px;line-height:1.35;margin-bottom:4px;padding-left:12px;position:relative;font-weight:600}
+.diary li:before{content:"▸";position:absolute;left:0;color:var(--red2)}
+
+/* ---------- ДИЗАЙН-СИСТЕМА ---------- */
+.ds{max-width:1760px;margin:70px auto 0;border:4px solid #0c0a07;border-radius:18px;background:#1d1a14;padding:28px 30px 34px}
+.ds h2{font-family:'Russo';font-size:22px;color:var(--gold);letter-spacing:1px;margin-bottom:18px}
+.ds h3{font-family:'Russo';font-size:13px;letter-spacing:2px;color:#b9a97f;margin:22px 0 10px}
+.sw{display:flex;flex-wrap:wrap;gap:14px}
+.sw .chip{width:150px;border:3px solid #000;border-radius:10px;overflow:hidden;box-shadow:4px 4px 0 rgba(0,0,0,.6)}
+.sw .chip .c{height:58px}
+.sw .chip .t{padding:7px 9px;font-size:11px;line-height:1.35;background:#0f0d09;color:#cbbd99}
+.sw .chip .t b{display:block;font-family:'Russo';font-size:12px;color:#fff;letter-spacing:.6px}
+.typo{display:flex;flex-wrap:wrap;gap:26px;align-items:flex-end;margin-top:4px}
+.typo div p{font-size:11px;color:#9c8f70;margin-top:6px;font-family:'Rubik'}
+.typo .t1{font-family:'Russo';font-size:30px;color:var(--gold);text-shadow:2px 2px 0 #000}
+.typo .t2{font-family:'Underdog';font-size:22px;color:#f0e6d0}
+.typo .t3{font-family:'RMM';font-size:22px;color:#fff}
+.typo .t4{font-family:'Rubik';font-size:18px;font-weight:800;color:#fff}
+.comp{display:flex;flex-wrap:wrap;gap:16px;align-items:center}
+.cbtn{font-family:'Russo';font-size:14px;letter-spacing:1.4px;padding:12px 22px;border:3px solid #000;border-radius:10px;box-shadow:0 5px 0 rgba(0,0,0,.5)}
+.cbtn.p{background:var(--red);color:#fff}
+.cbtn.s{background:var(--gold);color:#1A140C}
+.cbtn.d{background:#5c5443;color:#a89c80;box-shadow:0 5px 0 rgba(0,0,0,.3)}
+.ccard{width:210px;border:3px solid #000;border-radius:10px;background:var(--paper2);color:var(--ink);padding:10px 12px;box-shadow:4px 4px 0 rgba(0,0,0,.6)}
+.ccard .ct{font-family:'Russo';font-size:13px;letter-spacing:.5px}
+.ccard .cs{font-size:10px;font-weight:700;opacity:.7;margin-top:3px}
+.note{color:#8f8468;font-size:12px;line-height:1.6;max-width:900px;margin-top:16px}
+.note code{background:#000;padding:2px 6px;border-radius:4px;color:var(--gold);font-family:'Rubik';font-size:11px}
+</style>
+</head>
+<body>
+
+<div class="page-head">
+  <h1>ФИНБЕГ · визуал для Android</h1>
+  <p>Стиль «настольная игра 90-х» · 4 экрана · 390×844 (эталон Android) · HTML-макет, готовый к переносу во Flutter</p>
+  <div class="rule"></div>
+</div>
+
+<div class="screens">
+
+  <!-- ============ ЭКРАН 1: ВЫБОР СТРАНЫ ============ -->
+  <div class="screen-wrap">
+    <div class="screen-cap"><b>01</b> · Выбор страны</div>
+    <div class="frame">
+      <div class="screen">
+        <div class="statusbar">
+          <span>9:41</span>
+          <span class="right"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span>
+        </div>
+
+        <div class="hdr">
+          <div class="logo">ФИНБЕГ<small>ФИНАНСОВЫЙ СИМУЛЯТОР</small></div>
+          <div class="ver">v0.2</div>
+        </div>
+
+        <div class="sect-title"><span>ВЫБЕРИ СТРАНУ</span><div class="line"></div></div>
+
+        <div class="tabs">
+          <div class="tab on">ЛЁГКИЙ<small>1.9–2.8</small></div>
+          <div class="tab">СРЕДНИЙ<small>3.7–4.7</small></div>
+          <div class="tab">СЛОЖНЫЙ<small>4.8–6.9</small></div>
+          <div class="tab">ЭКСТРИМ<small>7.4–10</small></div>
+        </div>
+
+        <div class="country sel">
+          <div class="flag ch"><span>CH</span></div>
+          <div class="info">
+            <div class="name">ШВЕЙЦАРИЯ</div>
+            <div class="meta">
+              <span class="pill gold">СЛОЖНОСТЬ 1.9</span>
+              <span class="pill">★☆☆☆☆</span>
+            </div>
+            <div class="stats">
+              <div class="stat-mini up">ДОХОД<b>6 200</b></div>
+              <div class="stat-mini dn">РАСХОД<b>4 100</b></div>
+              <div class="stat-mini">ИНФЛ.<b>0.9%</b></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="country">
+          <div class="flag us"><span>US</span></div>
+          <div class="info">
+            <div class="name">США</div>
+            <div class="meta">
+              <span class="pill">СЛОЖНОСТЬ 2.7</span>
+              <span class="pill">★★☆☆☆</span>
+            </div>
+            <div class="stats">
+              <div class="stat-mini up">ДОХОД<b>5 400</b></div>
+              <div class="stat-mini dn">РАСХОД<b>3 900</b></div>
+              <div class="stat-mini">ИНФЛ.<b>2.9%</b></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="country">
+          <div class="flag jp"><span>JP</span></div>
+          <div class="info">
+            <div class="name">ЯПОНИЯ</div>
+            <div class="meta">
+              <span class="pill">СЛОЖНОСТЬ 2.8</span>
+              <span class="pill">★★☆☆☆</span>
+            </div>
+            <div class="stats">
+              <div class="stat-mini up">ДОХОД<b>4 800</b></div>
+              <div class="stat-mini dn">РАСХОД<b>3 600</b></div>
+              <div class="stat-mini">ИНФЛ.<b>1.1%</b></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bigbtn">ДАЛЕЕ →</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ ЭКРАН 2: ДОСКА ============ -->
+  <div class="screen-wrap">
+    <div class="screen-cap"><b>02</b> · Игровая доска</div>
+    <div class="frame">
+      <div class="screen">
+        <div class="statusbar">
+          <span>9:41</span>
+          <span class="right"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span>
+        </div>
+
+        <div class="topbar">
+          <div class="logo">ФИНБЕГ<small>ШВЕЙЦАРИЯ · АНЯ</small></div>
+          <div class="spacer"></div>
+          <div class="medal">МЕСЯЦ 3/24</div>
+          <div class="medal dark">₣ 12 400</div>
+        </div>
+
+        <div class="tiles">
+          <div class="tile cash"><div class="k">Наличные</div><div class="v">12 400</div></div>
+          <div class="tile inc"><div class="k">Доход</div><div class="v">6 200</div></div>
+          <div class="tile exp"><div class="k">Расходы</div><div class="v">4 100</div></div>
+          <div class="tile pas"><div class="k">Пассив</div><div class="v">1 240</div></div>
+        </div>
+
+        <div class="goalwrap">
+          <div class="goalbar"><div class="fill"></div><span>СВОБОДА · 30%</span></div>
+        </div>
+
+        <div class="board" id="board">
+          <div class="center">
+            <div class="sun"></div>
+            <div class="die" id="die"></div>
+            <div class="rolltxt">БРОСОК: 4</div>
+            <div class="hint">БРОСЬ КУБИК</div>
+          </div>
+        </div>
+
+        <div class="log">
+          <div><b>МЕС 3</b> · получка +6 200 · расходы −4 100</div>
+          <div><b>МЕС 2</b> · открыт вклад 4 200 под 1.4%</div>
+        </div>
+
+        <div class="assets">
+          <div class="asset"><div class="ak">Вклад</div><div class="av">4 200</div></div>
+          <div class="asset"><div class="ak">Акции</div><div class="av">6 100</div></div>
+          <div class="asset off"><div class="ak">Аренда</div><div class="av">—</div></div>
+          <div class="asset off"><div class="ak">Бизнес</div><div class="av">—</div></div>
+        </div>
+
+        <div class="ticker">
+          <span style="font-size:12px">▣</span><span>ИНФЛЯЦИЯ В ШВЕЙЦАРИИ <b>0.9%</b> · ВКЛАД <b>1.4%</b> · СТАВКА <b>2.1%</b></span>
+        </div>
+
+        <div class="rollbtn">БРОСИТЬ КУБИК<small>2 ДЕЙСТВИЯ В ЗАПАСЕ</small></div>
+
+        <div class="nav">
+          <div class="on"><span class="n">▦</span>ДОСКА</div>
+          <div><span class="n">▤</span>РЫНОК</div>
+          <div><span class="n">◈</span>НАВЫКИ</div>
+          <div><span class="n">✎</span>ДНЕВНИК</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ ЭКРАН 3: КАРТОЧКА СОБЫТИЯ ============ -->
+  <div class="screen-wrap">
+    <div class="screen-cap"><b>03</b> · Карточка события</div>
+    <div class="frame">
+      <div class="screen">
+        <div class="statusbar">
+          <span>9:41</span>
+          <span class="right"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span>
+        </div>
+
+        <div class="topbar">
+          <div class="logo">ФИНБЕГ<small>ШВЕЙЦАРИЯ · АНЯ</small></div>
+          <div class="spacer"></div>
+          <div class="medal">МЕСЯЦ 3/24</div>
+          <div class="medal dark">₣ 12 400</div>
+        </div>
+
+        <div class="tiles">
+          <div class="tile cash"><div class="k">Наличные</div><div class="v">12 400</div></div>
+          <div class="tile inc"><div class="k">Доход</div><div class="v">6 200</div></div>
+          <div class="tile exp"><div class="k">Расходы</div><div class="v">4 100</div></div>
+          <div class="tile pas"><div class="k">Пассив</div><div class="v">1 240</div></div>
+        </div>
+
+        <div class="board" id="board2">
+          <div class="center">
+            <div class="sun"></div>
+            <div class="die" id="die2"></div>
+          </div>
+        </div>
+
+        <div class="dim"></div>
+
+        <div class="eventcard">
+          <div class="ec-top">
+            <span class="t">СОБЫТИЕ</span>
+            <span class="n">№ 12 / 40</span>
+          </div>
+          <div class="ec-body">
+            <div class="ec-title">ПРОВЕРКА НАЛОГОВОЙ</div>
+            <div class="ec-text">Инспектор нашёл расхождение в декларации. Нужно объясниться — или заплатить.</div>
+            <div class="ec-rule"></div>
+
+            <div class="opt">
+              <div class="ot">Заплатить штраф<div class="sub">−1 200 ₣ · без последствий</div></div>
+              <div class="oc">−1 200</div>
+            </div>
+
+            <div class="opt best">
+              <div class="ot">Нанять консультанта<div class="sub">Финграмотность +0.3 · Дисциплина +0.1</div></div>
+              <div class="oc">−400</div>
+            </div>
+
+            <div class="opt locked">
+              <div class="ot">Оспорить в суде<div class="sub">нужна Финграмотность ≥ 4.5</div></div>
+              <div class="oc">0</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="rollbtn" style="margin-top:auto">ВЫБРАТЬ</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ ЭКРАН 4: ИТОГИ ============ -->
+  <div class="screen-wrap">
+    <div class="screen-cap"><b>04</b> · Итоги партии</div>
+    <div class="frame">
+      <div class="screen">
+        <div class="statusbar">
+          <span>9:41</span>
+          <span class="right"><span class="sig"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span>
+        </div>
+
+        <div class="res-head">
+          <div class="k">ПАРТИЯ ЗАВЕРШЕНА</div>
+          <div class="v">ФИНАНСОВАЯ<br>СВОБОДА</div>
+        </div>
+
+        <div class="score-ring">
+          <div class="wrap">
+            <div class="num">78</div>
+            <div class="of">ИЗ 100</div>
+          </div>
+        </div>
+
+        <div class="badges">
+          <div class="badge"><div class="b">▣</div><div class="t">ПОДУШКА<br>6 МЕС</div></div>
+          <div class="badge"><div class="b">✓</div><div class="t">ДОЛГ<br>0</div></div>
+          <div class="badge"><div class="b">▲</div><div class="t">ДОХОД<br>×2</div></div>
+          <div class="badge off"><div class="b">◌</div><div class="t">НЕ ДОШЁЛ<br>ДО ЦЕЛИ</div></div>
+        </div>
+
+        <div class="skills">
+          <div class="skill"><div class="sn">КАРЬЕРА</div><div class="bar"><i style="width:45%"></i></div><div class="sv">4.5</div></div>
+          <div class="skill"><div class="sn">ДИСЦИПЛИНА</div><div class="bar"><i style="width:70%"></i></div><div class="sv">7.0</div></div>
+          <div class="skill"><div class="sn">ФИНГРАМОТНОСТЬ</div><div class="bar"><i style="width:55%"></i></div><div class="sv">5.5</div></div>
+          <div class="skill"><div class="sn">ИНИЦИАТИВНОСТЬ</div><div class="bar"><i style="width:30%"></i></div><div class="sv">3.0</div></div>
+          <div class="skill"><div class="sn">СВЯЗИ</div><div class="bar"><i style="width:40%"></i></div><div class="sv">4.0</div></div>
+          <div class="skill"><div class="sn">ХАРИЗМА</div><div class="bar"><i style="width:35%"></i></div><div class="sv">3.5</div></div>
+          <div class="skill"><div class="sn">УСТОЙЧИВОСТЬ</div><div class="bar"><i style="width:50%"></i></div><div class="sv">5.0</div></div>
+        </div>
+
+        <div class="diary">
+          <div class="dh">ДНЕВНИК РЕШЕНИЙ</div>
+          <li>Откладывали 18% дохода — отличная норма сбережений.</li>
+          <li>Кредит брали под 2.1% — дёшево, использовали с умом.</li>
+          <li>Один импульсивный шопинг на 4% дохода.</li>
+        </div>
+
+        <div class="rollbtn" style="margin-top:auto">СЫГРАТЬ ЕЩЁ</div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ============ ДИЗАЙН-СИСТЕМА ============ -->
+<div class="ds">
+  <h2>ДИЗАЙН-СИСТЕМА · «настолка 90-х»</h2>
+
+  <h3>ПАЛИТРА</h3>
+  <div class="sw">
+    <div class="chip"><div class="c" style="background:#F2E2BE"></div><div class="t"><b>БУМАГА</b>#F2E2BE<br>фон экранов</div></div>
+    <div class="chip"><div class="c" style="background:#E7D2A6"></div><div class="t"><b>БУМАГА-2</b>#E7D2A6<br>карточки</div></div>
+    <div class="chip"><div class="c" style="background:#D7263D"></div><div class="t"><b>КРАСНЫЙ</b>#D7263D<br>события, главная кнопка</div></div>
+    <div class="chip"><div class="c" style="background:#1F4E8C"></div><div class="t"><b>СИНИЙ</b>#1F4E8C<br>рынок</div></div>
+    <div class="chip"><div class="c" style="background:#F0B429"></div><div class="t"><b>ЗОЛОТО</b>#F0B429<br>получка, деньги</div></div>
+    <div class="chip"><div class="c" style="background:#1E8E7E"></div><div class="t"><b>БИРЮЗА</b>#1E8E7E<br>сделки, активы</div></div>
+    <div class="chip"><div class="c" style="background:#D9557E"></div><div class="t"><b>РОЗА</b>#D9557E<br>траты</div></div>
+    <div class="chip"><div class="c" style="background:#1A140C"></div><div class="t"><b>ЧЕРНИЛА</b>#1A140C<br>обводка 3px, тень</div></div>
+  </div>
+
+  <h3>ШРИФТЫ</h3>
+  <div class="typo">
+    <div><span class="t1">ФИНБЕГ</span><p>Russo One — заголовки, кнопки, цифры</p></div>
+    <div><span class="t2">Проверка налоговой</span><p>Underdog — текст карточек</p></div>
+    <div><span class="t3">12 400 ₣</span><p>Rubik Mono One — деньги, счётчики</p></div>
+    <div><span class="t4">Наличные · Доход</span><p>Rubik — подписи, интерфейс</p></div>
+  </div>
+
+  <h3>КОМПОНЕНТЫ</h3>
+  <div class="comp">
+    <div class="cbtn p">БРОСИТЬ КУБИК</div>
+    <div class="cbtn s">РЫНОК</div>
+    <div class="cbtn d">НЕДОСТУПНО</div>
+    <div class="ccard">
+      <div class="ct">СДЕЛКА</div>
+      <div class="cs">Арендная квартира −15% · 48 000 ₣</div>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>Правила стиля:</b> обводка <code>3px solid #1A140C</code> у всего; тень жёсткая без размытия
+    <code>5px 5px 0</code>; радиус 8–14px; фон — кремовая бумага с лёгкой штриховкой;
+    заливки — плоские, допустимы «лучи» (conic-gradient) в центре доски; иконки — глифы или SVG,
+    без эмодзи-шрифта; нажатие кнопки — сдвиг вниз на 4px (эффект «вдавил»).
+    Размеры: экран 390×844, клетка доски 56×56, статус-бар 26px, навигация 60px.
+  </div>
+</div>
+
+<script>
+/* ---------- СБОРКА ДОСКИ ---------- */
+const TYPES = {
+  pay:   {cls:'c-pay',    ico:'₽', lbl:'ПОЛУЧКА'},
+  deal:  {cls:'c-deal',   ico:'◆', lbl:'СДЕЛКА'},
+  event: {cls:'c-event',  ico:'!', lbl:'СОБЫТИЕ'},
+  dood:  {cls:'c-dood',   ico:'✕', lbl:'ТРАТА'},
+  market:{cls:'c-market', ico:'↗', lbl:'РЫНОК'}
+};
+const BOARD = [
+  'pay','event','deal','dood','event','market',   // 0..5   верх
+  'deal','event','dood','deal',                   // 6..9   право
+  'pay','event','market','dood','deal','event',   // 10..15 низ (справа налево)
+  'market','dood','deal','event'                  // 16..19 лево (снизу вверх)
+];
+
+function cellPos(i){
+  if(i<=5)  return {r:1, c:i+1};
+  if(i<=9)  return {r:i-4, c:6};
+  if(i<=15) return {r:6, c:6-(i-10)};
+  return {r:5-(i-16), c:1};
+}
+
+function buildBoard(id, tokenOn){
+  const el = document.getElementById(id);
+  if(!el) return;
+  BOARD.forEach((t,i)=>{
+    const p = cellPos(i);
+    const d = document.createElement('div');
+    d.className = 'cell ' + TYPES[t].cls;
+    d.style.gridRow = p.r;
+    d.style.gridColumn = p.c;
+    d.innerHTML = '<div class="ico">'+TYPES[t].ico+'</div><div class="lbl">'+TYPES[t].lbl+'</div>';
+    if(i === tokenOn){
+      const tk = document.createElement('div');
+      tk.className = 'token';
+      tk.style.left = 'calc('+((p.c-1)*100/6)+'% + 10px)';
+      tk.style.top  = 'calc('+((p.r-1)*100/6)+'% + 8px)';
+      tk.textContent = 'А';
+      el.appendChild(tk);
+    }
+    el.appendChild(d);
+  });
+}
+
+/* ---------- КУБИК ---------- */
+function diePips(n){
+  const map = {
+    1:[4], 2:[0,8], 3:[0,4,8], 4:[0,2,6,8], 5:[0,2,4,6,8], 6:[0,2,3,5,6,8]
+  };
+  return map[n] || [4];
+}
+function buildDie(id, n){
+  const el = document.getElementById(id);
+  if(!el) return;
+  const pips = diePips(n);
+  for(let k=0;k<9;k++){
+    const i = document.createElement('i');
+    i.style.visibility = pips.includes(k) ? 'visible' : 'hidden';
+    el.appendChild(i);
+  }
+}
+
+buildBoard('board', 7);
+buildBoard('board2', 7);
+buildDie('die', 5);
+buildDie('die2', 5);
+</script>
+</body>
+</html>

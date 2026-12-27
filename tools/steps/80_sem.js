@@ -1,0 +1,11 @@
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+await send('Page.navigate', { url: 'http://127.0.0.1:8791/?v=' + Date.now() });
+const r = await waitFor("!!document.querySelector('flt-glass-pane, flutter-view')", 60000, 700);
+await sleep(6500);
+await shot('v06_01_home.png');
+const before = await evalJs("[...document.querySelectorAll('flt-semantics-placeholder')].length");
+await evalJs("(() => { const p = document.querySelector('flt-semantics-placeholder'); if (p) { p.click(); return true; } return false; })()");
+await sleep(1500);
+const labels = await evalJs("[...document.querySelectorAll('flt-semantics')].map(e => (e.getAttribute('aria-label')||e.textContent||'').trim()).filter(Boolean).slice(0,60)");
+const html = await evalJs("document.body.innerHTML.slice(0, 1500)");
+return { met: r.met, before, labels, html };

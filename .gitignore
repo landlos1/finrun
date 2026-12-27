@@ -1,0 +1,7 @@
+﻿# Локальные артефакты сборки — в репозиторий не входят
+/app/build/
+/app/.dart_tool/
+/app/android/.gradle/
+/app/android/.kotlin/
+/app/android/local.properties
+*.log
