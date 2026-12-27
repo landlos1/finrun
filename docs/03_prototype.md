@@ -71,12 +71,15 @@
   (3 действия); финалы: «ЦЕЛЬ — ВЫЖИТЬ», «ФИНАНСОВАЯ СВОБОДА», «БАНКРОТСТВО», «ВЫХОД ПО РЕШЕНИЮ
   ИГРОКА», «24 МЕСЯЦА ПОЗАДИ»; подзаголовки «СВОБОДА НА N-М МЕСЯЦЕ» / «ПОДУШКА В ВАЛЮТЕ НА N-М
   МЕСЯЦЕ» / «ПАРТИЯ ЗАВЕРШЕНА ВАМИ НА N-М МЕСЯЦЕ»; `demo_result_screen.dart` обновлён под v1.0.
-- **Иконка и RuStore.** Иконка приложения — пиксель-арт 64×64 (без сглаживания, NEAREST): мальчик
-  в красной футболке в белой обводке, чёрных шортах и кроссовках бежит за золотой монетой ₽ далеко
-  впереди; кремовая бумага с лучами, палитра `InkColors`. Генератор `tools/icon_gen.py` раскладывает
-  иконку в `docs/design/`, `release/ru_store/icon_512.png`, `app/web/icons/*`, `favicon.png`, legacy
-  `mipmap-*/ic_launcher.png` и адаптивные слои `ic_launcher_foreground/background.png` +
-  `mipmap-anydpi-v26/ic_launcher.xml`; ярлык Android — «ФинБег», splash на бумаге `#F2E2BE`
+- **Иконка и RuStore.** Иконка приложения — детальная пиксель-арт иллюстрация (2000×2000,
+  `docs/design/icon_source.jpg`): бизнесмен в тёмно-синем костюме с развевающимся красным галстуком
+  бежит по городской улице (небоскрёбы, кирпичные дома, переход) и тянется к большой золотой монете
+  «100» в голубом небе. Генератор `tools/icon_gen.py` раскладывает иконку в `docs/design/`
+  (`icon_master.png` 1024, `icon_512.png`, `icon_master.ico`, слои `icon_bg/icon_fg.png`),
+  `release/ru_store/icon_512.png`, `app/web/icons/*`, `favicon.png`, legacy `mipmap-*/ic_launcher.png`
+  и адаптивные слои `ic_launcher_foreground/background.png` + `mipmap-anydpi-v26/ic_launcher.xml`
+  (иллюстрация 68×68 в слое 108×108 с продолжением краёв фона — вписывается в круглые и скруглённые
+  маски); ярлык Android — «ФинБег», splash на бумаге `#F2E2BE`
   (`values/styles.xml`, `values-v31/styles.xml`). Release-сборка подписана ключом вне репозитория
   (`android/key.properties` в `.gitignore`, `build.gradle.kts` читает его и без него откатывается на
   debug-ключ); собраны APK 1.0.0(1) и AAB. Подготовлены материалы RuStore (`release/ru_store/`:

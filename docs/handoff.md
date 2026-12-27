@@ -6,7 +6,7 @@
 
 **Состояние:** v1.0 — ребаланс 12 стран, открытый горизонт, единое правило свободы (3 стабильных
 месяца), цель «выжить» для КНДР, экономический цикл, сделки (венчур, продажа бизнеса, франшиза,
-флип, ипотека 80% LTV, рефинансирование), 16 новых карточек (всего 79), пиксель-арт иконка,
+флип, ипотека 80% LTV, рефинансирование), 16 новых карточек (всего 79), иконка-иллюстрация,
 release-подпись, материалы RuStore. `flutter analyze` — 0, `flutter test` — 154/154,
 `node tools/gen-balance.mjs --check` — OK (244 константы). Публичная веб-версия:
 https://landlos1.github.io/finrun/ (репозиторий `github.com/landlos1/finrun`, ветка `main`:
@@ -46,10 +46,12 @@ https://landlos1.github.io/finrun/ (репозиторий `github.com/landlos1/
   конфиденциальности (она же `privacy.html` на Pages); `docs/design/` — ТЗ, макеты, иконка
   (`icon_pixel_64.png`, `icon_master.png`, `icon_512.png`, `icon_bg.png`, `icon_fg.png`);
   `docs/screenshots/` — 70 скриншотов (последние 63–70 — v1.0).
-- `tools/icon_gen.py` — генератор пиксель-арт иконки 64×64 (мальчик в красной футболке бежит за
-  золотой монетой ₽): раскладывает PNG в `docs/design`, `release/ru_store/icon_512.png`,
-  `app/web/icons/*`, `favicon.png`, Android `mipmap-*` (legacy + adaptive foreground/background)
-  и `mipmap-anydpi-v26/ic_launcher.xml`. Запуск: `python -X utf8 tools/icon_gen.py`.
+- `tools/icon_gen.py` — раскладка иконки из исходника `docs/design/icon_source.jpg` (2000×2000,
+  пиксель-арт иллюстрация: бизнесмен в костюме с красным галстуком бежит за монетой «100»):
+  `docs/design/icon_master.png` (1024), `icon_512.png`, `icon_master.ico`, `icon_bg/icon_fg.png`,
+  `release/ru_store/icon_512.png`, `app/web/icons/*`, `favicon.png`, Android `mipmap-*` (legacy +
+  adaptive foreground/background) и `mipmap-anydpi-v26/ic_launcher.xml`. Запуск:
+  `python -X utf8 tools/icon_gen.py`. Adaptive: иллюстрация 68×68 в слое 108×108, фон — edge-padding.
 - `release/` — `finrun-1.0.0-release.apk`, `finrun-src-v1.0.zip` (исходники), `archive/` — архивы
   v0.5–v0.9; `release/ru_store/` — `finrun-1.0.0.apk`, `finrun-1.0.0.aab`, `icon_512.png`,
   `screenshots/01…08` (1080×1920), `listing.md`, `README.md` (пошаговая инструкция и чек-лист),
@@ -122,8 +124,9 @@ flutter build apk --release
 - Секреты: keystore, пароли, `key.properties` — только вне git (`D:\dev\finrun_keys`,
   `app/android/key.properties` в .gitignore). При синхронизации `deploy_web` исключать `*.apk`, `*.aab`,
   `*.jks`, `key.properties`.
-- Иконка: пиксель-арт без сглаживания (NEAREST); менять только через `tools/icon_gen.py` и затем
-  пересобирать web/APK (иконки лежат в `app/web` и `android/.../res`).
+- Иконка: исходник `docs/design/icon_source.jpg`; раскладка только через `python -X utf8 tools/icon_gen.py`
+  (LANCZOS; adaptive-слои 68/108 + edge-padding), затем пересобирать web/APK (иконки лежат в `app/web` и
+  `android/.../res`).
 
 ## RuStore: что сделано и что осталось
 

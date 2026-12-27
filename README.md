@@ -151,8 +151,10 @@ node ../tools/gen-balance.mjs --check  # balance: OK — ... (244 констан
   `g_dividend_cut`, `g_expropriation`, `g_key_employee`, `g_lawsuit`, `g_inheritance`, `g_tax_refund`,
   `g_wedding`, `g_mortgage_reset`, `g_buy_existing_biz`, `g_franchise_offer`, `g_venture_round`,
   `g_ipo`, `g_flip` — см. `docs/events.md`.
-- **Иконка и Android-релиз:** пиксель-арт иконка 64×64 (мальчик в красной футболке бежит за золотой
-  монетой ₽; генератор `tools/icon_gen.py`) — адаптивная иконка Android, web-иконки и `icon_512.png`;
+- **Иконка и Android-релиз:** иконка — пиксель-арт иллюстрация (бизнесмен в тёмно-синем костюме с
+  красным галстуком бежит по городской улице за большой золотой монетой «100» в небе; исходник
+  `docs/design/icon_source.jpg` 2000×2000, раскладка — `tools/icon_gen.py`): адаптивная иконка Android
+  (иллюстрация 68×108 + продолжение фона), legacy-mipmap, web-иконки, `favicon.png` и `icon_512.png`;
   release-подпись (ключ вне репозитория), APK + AAB, политика конфиденциальности на GitHub Pages
   (`privacy.html`), материалы и чек-лист RuStore — `release/ru_store/`.
 - **UI v1.0:** версия на главной `v1.0`; тикер цикла; баннер 24-го месяца; «Завершить партию» в
@@ -383,5 +385,5 @@ v1.0 — ребаланс 12 стран, 3 действия в месяц, от�
 цель «выжить» для КНДР, 79 карточек: `flutter analyze` — 0, `flutter test` — 154/154,
 `node tools/gen-balance.mjs --check` — OK (244 константы). Передача проекта следующей итерации
 (карта кода, правила, что проверено, идеи развития) — в `docs/handoff.md`. Подготовка публикации
-в RuStore (бета) — `release/ru_store/README.md`. Иконка — пиксель-арт (`tools/icon_gen.py`), release-подпись и материалы
+в RuStore (бета) — `release/ru_store/README.md`. Иконка — иллюстрация `docs/design/icon_source.jpg` (`tools/icon_gen.py`), release-подпись и материалы
 RuStore (листинг, скриншоты 1080×1920, политика) — `release/ru_store/`, ключ — вне репозитория (`D:\dev\finrun_keys`).
