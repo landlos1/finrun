@@ -11,7 +11,7 @@
 |---|---|
 | `app/` | Flutter-проект (Web + Android): `lib/` — код игры (`game/` — движок и события, `ui/` — экраны и диалоги), `test/` — 154 теста, `tool/` — генератор каталога событий, `assets/`, `android/`, `web/` |
 | `data/` | `balance.json` — 244 константы (единственный источник), `countries_game.json` — 12 стран (ребаланс v1.0), `dependencies.csv` — реестр зависимостей D01–D138, `scores.json` и выгрузки Всемирного банка |
-| `docs/` | Документация: `01_concept.md`, `02_countries.md`, `03_prototype.md` (история обновлений), `events.md` (каталог 79 карточек), `dependencies_v3.md`, `mechanics_map.*`, `balance.js`; `docs/design/` — исходники дизайна и ТЗ; `docs/screenshots/` — 56 скриншотов; `docs/handoff.md` — передача проекта следующей итерации |
+| `docs/` | Документация: `01_concept.md`, `02_countries.md`, `03_prototype.md` (история обновлений), `events.md` (каталог 79 карточек), `dependencies_v3.md`, `mechanics_map.*`, `balance.js`; `docs/design/` — исходники дизайна и ТЗ; `docs/screenshots/` — 73 скриншота; `docs/handoff.md` — передача проекта следующей итерации |
 | `tools/` | `gen-balance.mjs` (баланс → Dart/JS), `gen-countries-dart.mjs`, аналитика ВБ (`fetch-wb`, `score-countries`, `print-summary`), `serve.mjs` — локальный сервер, `phone.ps1`, `steps/` — CDP-шаги проверки UI |
 | `release/` | `finrun-src-v1.0.zip`, `finrun-src-v1.0-review.zip`; `release/archive/` — архивы исходников v0.5–v0.9; `ru_store/` — материалы для RuStore (иконка, описания, скриншоты, политика конфиденциальности, чек-лист). APK (`finrun-1.0.0-release.apk`) собирается локально |
 | `start-web.ps1` | локальный запуск: сервер на http://127.0.0.1:8791/ (отдаёт `web/`, а без него — `app/build/web`) |
