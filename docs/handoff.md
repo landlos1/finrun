@@ -67,7 +67,7 @@ https://landlos1.github.io/finrun/ (репозиторий `github.com/landlos1/
   на этот keystore; `app/android/app/build.gradle.kts` читает его, а без файла собирает на debug-ключе.
 - Сертификат: `CN=FinBeg, OU=FinRun, O=FinRun, L=Moscow, ST=Moscow, C=RU`, SHA-256
   `31:38:A3:7D:5B:41:45:2E:16:6E:28:CA:2E:E7:4B:51:A3:D6:FD:F5:17:A7:E7:D6:F9:4B:06:03:E3:79:57:FF`.
-- Сборка: `flutter build apk --release` (45,5 МБ) и `flutter build appbundle --release` (45,7 МБ).
+- Сборка: `flutter build apk --release` (46,1 МБ) и `flutter build appbundle --release` (46,2 МБ).
   package `ru.finrun.finrun`, versionName `1.0.0`, versionCode `1`, minSdk 24, targetSdk 36.
   AndroidManifest: label «ФинБег», `roundIcon`, adaptive icon; splash — бумага `#F2E2BE`.
 
