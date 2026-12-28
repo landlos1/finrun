@@ -7,7 +7,7 @@
 **Состояние:** v1.0 — ребаланс 12 стран, открытый горизонт, единое правило свободы (3 стабильных
 месяца), цель «выжить» для КНДР, экономический цикл, сделки (венчур, продажа бизнеса, франшиза,
 флип, ипотека 80% LTV, рефинансирование), 16 новых карточек (всего 79), иконка-иллюстрация,
-release-подпись, материалы RuStore. `flutter analyze` — 0, `flutter test` — 154/154,
+release-подпись, материалы RuStore. `flutter analyze` — 0, `flutter test` — 179/179,
 `node tools/gen-balance.mjs --check` — OK (244 константы). Публичная веб-версия:
 https://landlos1.github.io/finrun/ (репозиторий `github.com/landlos1/finrun`, ветка `main`:
 в корне статика Pages рядом с исходниками `app/`, `data/`, `docs/`, `tools/`, `release/`).
@@ -40,7 +40,8 @@ https://landlos1.github.io/finrun/ (репозиторий `github.com/landlos1/
   `app/lib/data/countries_data.dart`.
 - `data/dependencies.csv` — реестр зависимостей D01–D138 (ровно 6 полей, без запятых внутри; тест
   проверяет).
-- `docs/03_prototype.md` — история обновлений 1–15; `docs/events.md` — каталог 79 карточек
+- `docs/03_prototype.md` — история обновлений 1–15; `docs/qa_v1.0.md` — отчёт QA-аудита v1.0
+  (дефекты логики/учёта, баланс по странам, недочёты UI, план починки); `docs/events.md` — каталог 79 карточек
   (генерируется: `cd app && dart run tool/dump_events.dart`, нужен git в PATH или mingit);
   `docs/dependencies_v3.md` — раздел «Версия 1.0»; `docs/privacy_policy.html` — политика
   конфиденциальности (она же `privacy.html` на Pages); `docs/design/` — ТЗ, макеты, иконка
@@ -78,7 +79,7 @@ https://landlos1.github.io/finrun/ (репозиторий `github.com/landlos1/
 cd D:\dev\finrun\app
 flutter pub get
 flutter analyze
-flutter test          # 154 теста, ~11 c
+flutter test          # 179 тестов, ~11 c
 node ../tools/gen-balance.mjs --check
 flutter build web --release --no-wasm-dry-run
 flutter build apk --release
@@ -89,6 +90,12 @@ flutter build apk --release
   рефинансирование, 16 карточек и их эффекты.
 - `events_test.dart` — все варианты всех доступных карточек × 12 стран × 2 режима × (богатое
   состояние / без денег) + инварианты `balance.json`, `gen-balance --check`, реестр D48–D138.
+- `qa_stress_test.dart` (25) — QA-аудит: фаззинг 240 партий (0 нарушений инвариантов), репро дефектов
+  P0-1…P2-8 (сделки без гвардий и без стоимости действия, `flipValue` вне капитала, свобода без учёта
+  платежей, `stableMonths` ≠ покрытые месяцы, interest-only ипотека, `investorStake` вне капитала,
+  агрегат аренды у `market_rental`, `startFlip` без `realEstate`), балансовые таблицы «умная политика»
+  и «три стратегии», 5 виджет-тестов UI (баннер рубежа, молчаливый отказ при 0 действиях, КНДР,
+  вкладка «Отчёт», мгновенная победа внутри действия).
 - `v09_board_cards_test.dart`, `monte_carlo_test.dart` (100 000 розыгрышей на сложность, 79 карточек),
   `simulation_test.dart` (партии: в серии 96 партий наивной политики банкротств 1%, средний балл 26.0;
   в бизнес-симуляции 72 партии — 61 quit, 9 freedom, 2 bankrupt_overdue).
@@ -116,7 +123,9 @@ flutter build apk --release
 - Поле: `boardSize = 28`, кольцо по периметру 8×8; углы 0/7/14/21 — «Получка».
 - Свобода (обычные страны): `covered && stableMonths >= balance.baseFreedomStableMonths (3)`;
   КНДР (`survival_goal`): `gold >= monthlyExpenses × survivalPillowMonths (3)` и `totalDebt < 1` →
-  `finishReason = 'survival'`. Не заменять на старую формулу.
+  `finishReason = 'survival'`. Не заменять на старую формулу. По `docs/qa_v1.0.md` планируется замена
+  `stableMonths` на `coveredMonths` и учёт платежей в `covered` — до починки тесты `БАГ-03`/`БАГ-09`
+  фиксируют текущее (некорректное) поведение и упадут при правке — это сигнал обновить ожидания.
 - Открытый горизонт: `isTimeUp` в открытом горизонте всегда `false`; `finishTime()` только с 24-го
   месяца (`quit` в открытом горизонте, `time` в спринте `openEnded = 0`); `finishVoluntary()` → `quit`.
 - Цикл: `phase = (month ~/ cycle.phaseMonths) % 4` (0 Рост → 1 Пик → 2 Спад → 3 Дно); на старте
