@@ -19,7 +19,13 @@ void main() {
     expect(find.text('ЖЕНЩИНА'), findsOneWidget);
     expect(find.text('НАЧАТЬ ИГРУ'), findsOneWidget);
 
+    // Экран длинный (тумблеры v1.0): прокручиваем к элементу перед тапом,
+    // иначе тап приходится за границей окна и не регистрируется.
+    await tester.ensureVisible(find.text('ЖЕНЩИНА'));
+    await tester.pump();
     await tester.tap(find.text('ЖЕНЩИНА'));
+    await tester.pump();
+    await tester.ensureVisible(find.text('НАЧАТЬ ИГРУ'));
     await tester.pump();
     await tester.tap(find.text('НАЧАТЬ ИГРУ'));
     await tester.pumpAndSettle();
@@ -36,6 +42,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('ОБУЧЕНИЕ'), findsOneWidget);
     expect(find.textContaining('+0.5 · ₣165'), findsNWidgets(7));
+    await tester.ensureVisible(find.textContaining('+0.5 · ₣165').first);
+    await tester.pump();
     await tester.tap(find.textContaining('+0.5 · ₣165').first);
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.textContaining('ДЕЙСТВИЯ 2/3'), findsOneWidget);

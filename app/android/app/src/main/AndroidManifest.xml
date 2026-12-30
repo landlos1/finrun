@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Сетевые запросы нужны для «Нейрособытий» (DeepSeek API). -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="ФинБег"
         android:name="${applicationName}"

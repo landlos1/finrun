@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/balance_data.dart';
 import '../data/countries_data.dart';
+import '../game/ai.dart';
 import '../game/engine.dart';
 import 'game_screen.dart';
 import 'theme.dart';
@@ -28,6 +29,16 @@ class _CharacterScreenState extends State<CharacterScreen> {
   /// Пропускать анимацию броска и движения фишки (v0.9, §9).
   bool _skipAnim = false;
 
+  /// Нейрособытия (эксперимент): часть колоды генерирует DeepSeek.
+  bool _aiOn = false;
+  final TextEditingController _aiKeyCtrl = TextEditingController(text: kAiKeyFromBuild);
+
+  @override
+  void dispose() {
+    _aiKeyCtrl.dispose();
+    super.dispose();
+  }
+
   /// Стартовые навыки: сколько очков вложено в каждый (1 очко = startSkillStep).
   final Map<Skill, int> _startPts = {for (final s in Skill.values) s: 0};
 
@@ -49,6 +60,8 @@ class _CharacterScreenState extends State<CharacterScreen> {
         genderAdjust: _genderAdjust,
         coach: _coach,
         skipAnimation: _skipAnim,
+        aiEvents: _aiOn && _aiKeyCtrl.text.trim().isNotEmpty,
+        aiKey: _aiKeyCtrl.text.trim(),
       ),
     ));
   }
@@ -348,6 +361,32 @@ class _CharacterScreenState extends State<CharacterScreen> {
                   value: _skipAnim,
                   onTap: () => setState(() => _skipAnim = !_skipAnim),
                 ),
+                const SizedBox(height: 10),
+                _toggleCard(
+                  title: 'НЕЙРОСОБЫТИЯ · ЭКСПЕРИМЕНТ',
+                  subtitle: 'Часть карточек придумывает нейросеть (DeepSeek) под твою страну и цифры. '
+                      'Нет сети или ключа — играет обычная колода.',
+                  value: _aiOn,
+                  onTap: () => setState(() => _aiOn = !_aiOn),
+                ),
+                if (_aiOn) ...[
+                  const SizedBox(height: 8),
+                  HardBox(
+                    color: InkColors.cream,
+                    radius: 12,
+                    border: 3,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    child: TextField(
+                      controller: _aiKeyCtrl,
+                      obscureText: true,
+                      style: mText(12),
+                      decoration: const InputDecoration(
+                        labelText: 'API-ключ DeepSeek (sk-…)',
+                        border: InputBorder.none,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Row(
                   children: [

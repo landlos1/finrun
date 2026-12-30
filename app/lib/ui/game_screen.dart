@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/balance_data.dart';
 import '../data/countries_data.dart';
+import '../game/ai.dart';
 import '../game/engine.dart';
 import 'dialogs.dart';
 import 'home_screen.dart';
@@ -26,6 +27,10 @@ class GameScreen extends StatefulWidget {
 
   /// Пропускать анимацию броска и движения фишки (настройка на экране персонажа).
   final bool skipAnimation;
+
+  /// Нейрособытия (эксперимент): часть карточек генерирует DeepSeek.
+  final bool aiEvents;
+  final String aiKey;
   const GameScreen({
     super.key,
     required this.country,
@@ -35,6 +40,8 @@ class GameScreen extends StatefulWidget {
     this.genderAdjust = true,
     this.coach = true,
     this.skipAnimation = false,
+    this.aiEvents = false,
+    this.aiKey = '',
   });
 
   @override
@@ -62,6 +69,7 @@ class _GameScreenState extends State<GameScreen> {
   bool _milestoneClosed = false; // баннер «24 месяца позади» закрыт кнопкой «Играть дальше»
   bool _quitArmed = false; // подтверждение «Завершить партию» (второе нажатие)
   String? _toast;
+  AiEvents? _ai; // нейрособытия (эксперимент)
 
   @override
   void initState() {
@@ -75,6 +83,16 @@ class _GameScreenState extends State<GameScreen> {
       coach: widget.coach,
     );
     _tokenPos = g.boardPos;
+    if (widget.aiEvents && widget.aiKey.isNotEmpty) {
+      g.useAi = true;
+      _ai = AiEvents(apiKey: widget.aiKey)
+        ..onNew = (e) {
+          if (!mounted) return;
+          setState(() {});
+          _showToast('Нейросеть: «${e.title}»');
+        };
+      _ai!.prefetch(g);
+    }
   }
 
   @override
@@ -103,6 +121,7 @@ class _GameScreenState extends State<GameScreen> {
     if (_rolling || _moving) return;
     final before = g.log.length;
     setState(f);
+    _ai?.prefetch(g);
     if (g.finished) return;
     if (g.log.length > before) {
       final last = g.log.last;
@@ -128,6 +147,7 @@ class _GameScreenState extends State<GameScreen> {
         _shownDice = g.lastDice ?? _shownDice;
         _shownDice2 = g.lastDicePair?.length == 2 ? g.lastDicePair![1] : null;
       });
+      _ai?.prefetch(g);
       return;
     }
     setState(() => _rolling = true);
@@ -198,6 +218,7 @@ class _GameScreenState extends State<GameScreen> {
       _animStep = 0;
       _pendingSteps = 0;
     });
+    _ai?.prefetch(g);
   }
 
   /// Пропустить текущую анимацию хода (кнопка «Пропустить» во время броска/движения).
@@ -1552,7 +1573,7 @@ class _GameScreenState extends State<GameScreen> {
       'opportunity' => 'СДЕЛКА',
       'market' => 'РЫНОК',
       'doodad' => 'ТРАТА',
-      _ => 'СОБЫТИЕ',
+      _ => card.id.startsWith('ai_') ? 'СОБЫТИЕ · ИИ' : 'СОБЫТИЕ',
     };
     return Positioned.fill(
       child: Container(
@@ -1630,6 +1651,7 @@ class _GameScreenState extends State<GameScreen> {
                                           g.resolveBoardCard(i);
                                           _tab = 0;
                                         });
+                                        _ai?.prefetch(g);
                                         // Короткий разбор итога выбора простым языком.
                                         if (g.log.isNotEmpty) _showToast(logText(g, g.log.last.text));
                                       },

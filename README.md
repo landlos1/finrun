@@ -9,7 +9,7 @@
 
 | Папка / файл | Что это |
 |---|---|
-| `app/` | Flutter-проект (Web + Android): `lib/` — код игры (`game/` — движок и события, `ui/` — экраны и диалоги), `test/` — 179 тестов (включая `qa_stress_test.dart`), `tool/` — генератор каталога событий, `assets/`, `android/`, `web/` |
+| `app/` | Flutter-проект (Web + Android): `lib/` — код игры (`game/` — движок и события, `ui/` — экраны и диалоги), `test/` — 188 тестов (включая `qa_stress_test.dart`), `tool/` — генератор каталога событий, `assets/`, `android/`, `web/` |
 | `data/` | `balance.json` — 244 константы (единственный источник), `countries_game.json` — 12 стран (ребаланс v1.0), `dependencies.csv` — реестр зависимостей D01–D138, `scores.json` и выгрузки Всемирного банка |
 | `docs/` | Документация: `01_concept.md`, `02_countries.md`, `03_prototype.md` (история обновлений), `events.md` (каталог 79 карточек), `dependencies_v3.md`, `mechanics_map.*`, `balance.js`; `docs/design/` — исходники дизайна и ТЗ; `docs/screenshots/` — 73 скриншота; `docs/handoff.md` — передача проекта следующей итерации |
 | `tools/` | `gen-balance.mjs` (баланс → Dart/JS), `gen-countries-dart.mjs`, аналитика ВБ (`fetch-wb`, `score-countries`, `print-summary`), `serve.mjs` — локальный сервер, `phone.ps1`, `steps/` — CDP-шаги проверки UI |
@@ -29,7 +29,7 @@
 cd app            # в распакованном архиве для ревью: cd source/app
 flutter pub get
 flutter analyze   # ожидается: No issues found!
-flutter test      # ожидается: +179: All tests passed!
+flutter test      # ожидается: +188: All tests passed!
 flutter run -d chrome                  # или flutter build web --release --no-wasm-dry-run
 node ../tools/gen-balance.mjs --check  # balance: OK — ... (244 константы)
 ```
@@ -348,14 +348,16 @@ node ../tools/gen-balance.mjs --check  # balance: OK — ... (244 констан
   - **Баланс (симуляции):** 240 партий на политику (12 стран × 2 режима × 10 сидов): «первый
     вариант» — банкротств 28%, средний балл 20.6; «последний» — 25% / 19.1; «случайный» — 28% /
     20.4. Градиент сложности: tier 1 — 0% банкротств и 27.2 балла, tier 4 — 62–65% и 12.0–12.1.
-- `flutter analyze` — 0, `flutter test` — **179 тестов** (24 классических движка/инвариантов
+- `flutter analyze` — 0, `flutter test` — **188 тестов** (24 классических движка/инвариантов
   + 13 expansion + 5 персонажа/навыков + 11 событий + 6 аудит v0.5 + 23 бизнесы/кредит
   + 4 симуляции + 4 Монте-Карло + 8 навыки/транзакции/единицы + 2 виджет-смоука
   + 7 виджет-тестов v0.6 + 13 активы/машина/кредит v0.8 + 4 виджет-теста v0.8
   + 14 поле 28 клеток и карточки §4 v0.9 + 16 v1.0 (`v10_test.dart`)
-  + 25 QA-тестов (`qa_stress_test.dart`: фаззинг 240 партий, дефекты логики, баланс, UI)). Документы:
-  `docs/03_prototype.md` (Обновления 11–15), `docs/dependencies_v3.md` (v0.6–1.0),
-  `docs/events.md` (79 карточек); `data/dependencies.csv` — D01–D138.
+  + 25 QA-тестов (`qa_stress_test.dart`: фаззинг 240 партий, дефекты логики, баланс, UI)
+  + 9 нейрособытий (`ai_events_test.dart`: парсинг и клампы, эффекты, пул ИИ, инварианты,
+  виджет-тест бейджа)). Документы:
+  `docs/03_prototype.md` (Обновления 11–16), `docs/dependencies_v3.md` (v0.6–1.0),
+  `docs/events.md` (79 карточек); `data/dependencies.csv` — D01–D140.
 - Скриншоты: `docs/screenshots/`.
 
 ## Сетка стран (4 уровня × 3)
@@ -384,7 +386,7 @@ node D:\dev\finrun\tools\print-summary.mjs   # сводка фактов
 
 v1.0 — ребаланс 12 стран, 3 действия в месяц, открытый горизонт (24 мес — мягкий рубеж),
 экономический цикл, сделки (венчур, продажа бизнеса, франшиза, флип, ипотека 80% LTV),
-цель «выжить» для КНДР, 79 карточек: `flutter analyze` — 0, `flutter test` — 179/179,
+цель «выжить» для КНДР, 79 карточек и опциональные нейрособытия (DeepSeek): `flutter analyze` — 0, `flutter test` — 188/188,
 `node tools/gen-balance.mjs --check` — OK (244 константы). Передача проекта следующей итерации
 (карта кода, правила, что проверено, идеи развития) — в `docs/handoff.md`. QA-аудит логики и взаимодействий — `docs/qa_v1.0.md`.
 Подготовка публикации в RuStore (модерация пройдена 27.12, версия 1.0.0(1) «Ожидает модерацию»)

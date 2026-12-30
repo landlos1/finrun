@@ -7,7 +7,7 @@
 **Состояние:** v1.0 — ребаланс 12 стран, открытый горизонт, единое правило свободы (3 стабильных
 месяца), цель «выжить» для КНДР, экономический цикл, сделки (венчур, продажа бизнеса, франшиза,
 флип, ипотека 80% LTV, рефинансирование), 16 новых карточек (всего 79), иконка-иллюстрация,
-release-подпись, материалы RuStore. `flutter analyze` — 0, `flutter test` — 179/179,
+release-подпись, материалы RuStore. `flutter analyze` — 0, `flutter test` — 188/188,
 `node tools/gen-balance.mjs --check` — OK (244 константы). Публичная веб-версия:
 https://landlos1.github.io/finrun/ (репозиторий `github.com/landlos1/finrun`, ветка `main`:
 в корне статика Pages рядом с исходниками `app/`, `data/`, `docs/`, `tools/`, `release/`).
@@ -26,6 +26,12 @@ https://landlos1.github.io/finrun/ (репозиторий `github.com/landlos1/
   `g_key_employee`, `g_lawsuit`, `g_inheritance`, `g_tax_refund`, `g_wedding`, `g_mortgage_reset`,
   `g_buy_existing_biz`, `g_franchise_offer`, `g_venture_round`, `g_ipo`, `g_flip`), веса из
   `events.cardWeights`.
+- `app/lib/game/ai.dart` — нейрособытия (эксперимент, DeepSeek): промпт для генерации карточки
+  «по ходу игры», `parseAiCard` (валидация + клампы: cash ±1.5 оклада, salary ±12%, stress ±12,
+  skill ±1, debt/gold ±1, expense 0–60% × 1–6 мес; трата сверх наличных → `consumerDebt`),
+  `buildAiEvent` (интерпретатор эффектов), `AiEvents.prefetch` (пул ≤4, таймаут 15 с, `http: ^1.2.2`).
+  Ключ: `--dart-define=FINRUN_AI_KEY` (`kAiKeyFromBuild`) или поле на экране персонажа; **ключ не
+  коммитить**. Любая ошибка сети → игра продолжается на обычной колоде.
 - `app/lib/ui/` — экраны: `home_screen.dart` (версия `v1.0`), `character_screen.dart`,
   `game_screen.dart` (доска 8×8, тикер с фазой цикла, медаль «МЕСЯЦ N», баннер 24-го месяца
   «ПОДВЕСТИ ИТОГИ / ИГРАТЬ ДАЛЬШЕ», «ЗАВЕРШИТЬ ПАРТИЮ» в «Дневнике» с подтверждением, 3 действия),
@@ -38,9 +44,9 @@ https://landlos1.github.io/finrun/ (репозиторий `github.com/landlos1/
   `node tools/gen-balance.mjs --check` (вызывается и в тестах).
 - `data/countries_game.json` — 12 стран (ребаланс v1.0), `tools/gen-countries-dart.mjs` →
   `app/lib/data/countries_data.dart`.
-- `data/dependencies.csv` — реестр зависимостей D01–D138 (ровно 6 полей, без запятых внутри; тест
+- `data/dependencies.csv` — реестр зависимостей D01–D140 (ровно 6 полей, без запятых внутри; тест
   проверяет).
-- `docs/03_prototype.md` — история обновлений 1–15; `docs/qa_v1.0.md` — отчёт QA-аудита v1.0
+- `docs/03_prototype.md` — история обновлений 1–16; `docs/qa_v1.0.md` — отчёт QA-аудита v1.0
   (дефекты логики/учёта, баланс по странам, недочёты UI, план починки); `docs/events.md` — каталог 79 карточек
   (генерируется: `cd app && dart run tool/dump_events.dart`, нужен git в PATH или mingit);
   `docs/dependencies_v3.md` — раздел «Версия 1.0»; `docs/privacy_policy.html` — политика
@@ -58,7 +64,8 @@ https://landlos1.github.io/finrun/ (репозиторий `github.com/landlos1/
   `screenshots/01…08` (1080×1920), `listing.md`, `README.md` (пошаговая инструкция и чек-лист),
   `privacy_policy.html`. APK/AAB в репозиторий GitHub не входят.
 - `tools/` — `gen-balance.mjs`, `gen-countries-dart.mjs`, `icon_gen.py`, аналитика ВБ, `serve.mjs`,
-  `phone.ps1`, `steps/` (CDP-скрипты проверки UI; v1.0 — `93_v10_ui.js`, `94_v10_rustore.js`).
+  `phone.ps1`, `steps/` (CDP-скрипты проверки UI; v1.0 — `93_v10_ui.js`, `94_v10_rustore.js`,
+  нейрособытия — `97_ai_events.js`).
 
 ## Ключ подписи и сборка
 
@@ -79,7 +86,7 @@ https://landlos1.github.io/finrun/ (репозиторий `github.com/landlos1/
 cd D:\dev\finrun\app
 flutter pub get
 flutter analyze
-flutter test          # 179 тестов, ~11 c
+flutter test          # 188 тестов, ~12 c
 node ../tools/gen-balance.mjs --check
 flutter build web --release --no-wasm-dry-run
 flutter build apk --release
@@ -96,6 +103,10 @@ flutter build apk --release
   агрегат аренды у `market_rental`, `startFlip` без `realEstate`), балансовые таблицы «умная политика»
   и «три стратегии», 5 виджет-тестов UI (баннер рубежа, молчаливый отказ при 0 действиях, КНДР,
   вкладка «Отчёт», мгновенная победа внутри действия).
+- `ai_events_test.dart` (9) — нейрособытия: парсинг и клампы `parseAiCard` (в т.ч. битые карточки),
+  эффекты на партии (долг вместо минуса), ветка `drawEvent` через пул ИИ, инварианты 12 стран ×
+  2 режима, виджет-тест бейджа «СОБЫТИЕ · ИИ». Живой прогон к DeepSeek:
+  `dart run tool/ai_live.dart 2` (ключ из env `FINRUN_AI_KEY`) — 10 карточек, 0 нарушений.
 - `v09_board_cards_test.dart`, `monte_carlo_test.dart` (100 000 розыгрышей на сложность, 79 карточек),
   `simulation_test.dart` (партии: в серии 96 партий наивной политики банкротств 1%, средний балл 26.0;
   в бизнес-симуляции 72 партии — 61 quit, 9 freedom, 2 bankrupt_overdue).

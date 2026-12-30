@@ -615,6 +615,16 @@ class GameState {
   int boardTurns = 0;
   GameEvent? boardCard; // карточка клетки (событие/сделка/рынок/трата)
 
+  // ---------- Нейрособытия (эксперимент, см. ai.dart) ----------
+  /// Разрешить брать часть событий из пула сгенерированных карточек.
+  bool useAi = false;
+
+  /// Вероятность карточки ИИ при розыгрыше события (если пул не пуст).
+  double aiChance = 0.5;
+
+  /// Готовые ИИ-карточки: наполняются из UI (AiEvents.prefetch), расходуются drawEvent.
+  final List<GameEvent> aiPool = [];
+
   double totalInterestEarned = 0;
   double totalBorrowed = 0;
   int goodDecisions = 0;
@@ -3394,6 +3404,12 @@ class GameState {
   GameEvent? drawEvent({List<GameEvent>? deck}) {
     final cards = deck ?? availableEvents();
     if (cards.isEmpty) return null;
+    // Нейрособытия: иногда берём готовую сгенерированную карточку из пула.
+    if (useAi && aiPool.isNotEmpty && rng.nextDouble() < aiChance) {
+      final ai = aiPool.removeAt(0);
+      _recordDrawnEvent(ai);
+      return ai;
+    }
     var pool = cards.where((e) => !_onEventCooldown(e)).toList();
     if (pool.isEmpty) {
       // Все карточки на кулдауне: берём те, что выпадали давнее всего (а не любые подряд).
@@ -3466,6 +3482,12 @@ class GameState {
     }
 
     // 3. История, счётчики и блокировка серий.
+    _recordDrawnEvent(chosen);
+    return chosen;
+  }
+
+  /// Общий учёт вытянутой карточки (колода и пул ИИ): история, тона, серии.
+  void _recordDrawnEvent(GameEvent chosen) {
     _recentEvents.add(chosen.id);
     final keep = math.max(Balance.eventCooldown, 12);
     if (_recentEvents.length > keep) _recentEvents.removeAt(0);
@@ -3477,7 +3499,6 @@ class GameState {
     } else if (_heavyBlock > 0) {
       _heavyBlock--;
     }
-    return chosen;
   }
 
   /// Debug-строка фактической частоты категорий событий: «+36% · −30% · выбор 34% (n=25)».
