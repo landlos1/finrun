@@ -1144,3 +1144,383 @@ Future<void> showGlossaryDialog(BuildContext context) {
     ),
   );
 }
+
+// =====================================================================
+// Сделки v1.0 (U-7): продажа бизнеса, венчурный раунд, флип недвижимости
+// Схема как у остальных сделок: preview → confirm → apply once.
+// =====================================================================
+
+/// Кнопка подтверждения сделки: защита от двойного нажатия ([busy] → null).
+Widget _dealConfirm({
+  required String label,
+  required bool busy,
+  required VoidCallback? onPressed,
+  Color color = InkColors.teal,
+  Color bottomColor = InkColors.teal2,
+}) =>
+    MiniButton(
+      label: label,
+      expand: true,
+      fontSize: 11,
+      color: color,
+      bottomColor: bottomColor,
+      onPressed: busy ? null : onPressed,
+    );
+
+Widget _dealIntro(String text) => HardBox(
+      color: InkColors.cream,
+      radius: 10,
+      border: 2.5,
+      shadow: kShadowSm,
+      padding: const EdgeInsets.all(9),
+      child: Text(text, style: kText(9.5, weight: FontWeight.w700, height: 1.4)),
+    );
+
+// ---------- Продать бизнес (14× месячной прибыли) ----------
+
+Future<void> showSellBusinessDialog(BuildContext context, GameState g) {
+  return showDialog<void>(context: context, builder: (_) => _SellBusinessDialog(g: g));
+}
+
+class _SellBusinessDialog extends StatefulWidget {
+  final GameState g;
+  const _SellBusinessDialog({required this.g});
+
+  @override
+  State<_SellBusinessDialog> createState() => _SellBusinessDialogState();
+}
+
+class _SellBusinessDialogState extends State<_SellBusinessDialog> {
+  String? _message;
+  bool _busy = false; // подтверждение уходит один раз
+
+  @override
+  Widget build(BuildContext context) {
+    final g = widget.g;
+    final sym = g.c.symbol;
+    return AlertDialog(
+      backgroundColor: InkColors.paper,
+      surfaceTintColor: Colors.transparent,
+      shape: _paperShape(),
+      titlePadding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      title: Row(
+        children: [
+          Expanded(child: Text('ПРОДАТЬ БИЗНЕС', style: rText(18, ls: 1))),
+          PillTag('90–95% ЦЕНЫ', bg: InkColors.teal, fg: Colors.white),
+        ],
+      ),
+      content: SizedBox(
+        width: 350,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _dealIntro(
+                'Продажа по цене ≈90% от вложения (B-4), потолок — 95% вложения при любой прокачке; налог на прирост платится только с выгоды. '
+                'Действие не тратится (0), сделка уходит один раз по кнопке подтверждения.',
+              ),
+              if (g.businesses.isEmpty) ...[
+                const SizedBox(height: 8),
+                _notice('Продавать нечего — портфель бизнесов пуст.'),
+              ],
+              const SizedBox(height: 8),
+              for (var i = 0; i < g.businesses.length; i++) _card(i, sym),
+              if (_message != null) ...[
+                const SizedBox(height: 4),
+                _notice(_message!, danger: true),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('ЗАКРЫТЬ', style: kText(11, color: InkColors.red2, weight: FontWeight.w900, ls: 1.2)),
+        ),
+      ],
+    );
+  }
+
+  Widget _card(int i, String sym) {
+    final g = widget.g;
+    final b = g.businesses[i];
+    final price = g.businessSalePriceOf(b);
+    final gain = math.max(0.0, price - b.value * (1 - b.investorStake));
+    final tax = gain * g.capitalGainsTaxRate;
+    final net = price - tax;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: HardBox(
+        color: InkColors.cream,
+        radius: 10,
+        border: 2.5,
+        shadow: kShadowMd,
+        padding: const EdgeInsets.all(9),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('${b.kind.shortName} · куплен за ${fmtMoney(sym, b.value)}', style: rText(11, ls: 0.6, height: 1.15)),
+            const SizedBox(height: 4),
+            DealRow('Цена (до 95% вложения)', fmtMoney(sym, price), bold: true),
+            DealRow('Налог на прирост', '−${fmtMoney(sym, tax)}', color: InkColors.red2),
+            DealRow('На счёт', fmtMoney(sym, net), bold: true, color: InkColors.green),
+            DealRow('Цена в действиях', 'не тратится (0)'),
+            DealRow('Инвестор в раунде', '${(b.investorStake * 100).round()}%'),
+            const SizedBox(height: 6),
+            _dealConfirm(
+              label: 'ПРОДАТЬ ЗА ${fmtMoney(sym, net)}',
+              busy: _busy,
+              onPressed: () {
+                if (_busy) return;
+                _busy = true;
+                final before = g.businesses.length;
+                g.sellBusiness(i);
+                if (g.businesses.length < before) {
+                  Navigator.of(context).pop();
+                  return;
+                }
+                _busy = false;
+                setState(() => _message = g.log.isNotEmpty ? g.log.last.text : 'Сделка не проведена.');
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------- Венчурный раунд (20% доли) ----------
+
+Future<void> showVentureDialog(BuildContext context, GameState g) {
+  return showDialog<void>(context: context, builder: (_) => _VentureDialog(g: g));
+}
+
+class _VentureDialog extends StatefulWidget {
+  final GameState g;
+  const _VentureDialog({required this.g});
+
+  @override
+  State<_VentureDialog> createState() => _VentureDialogState();
+}
+
+class _VentureDialogState extends State<_VentureDialog> {
+  String? _message;
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = widget.g;
+    final sym = g.c.symbol;
+    final stake = Balance.dealsVentureStakeShare;
+    return AlertDialog(
+      backgroundColor: InkColors.paper,
+      surfaceTintColor: Colors.transparent,
+      shape: _paperShape(),
+      titlePadding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      title: Row(
+        children: [
+          Expanded(child: Text('ВЕНЧУРНЫЙ РАУНД', style: rText(18, ls: 1))),
+          PillTag('${(stake * 100).round()}% ДОЛИ', bg: InkColors.purple, fg: Colors.white),
+        ],
+      ),
+      content: SizedBox(
+        width: 350,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _dealIntro(
+                'Инвестор оценивает бизнес в ${Balance.dealsVentureProfitMultiple.toStringAsFixed(0)}× месячной прибыли и покупает '
+                '${(stake * 100).round()}%: деньги сразу на счёт, прибыль бизнеса навсегда уменьшается на эту долю. Действие не тратится (0).',
+              ),
+              if (g.businesses.isEmpty) ...[
+                const SizedBox(height: 8),
+                _notice('Раунд проводить нечего — портфель бизнесов пуст.'),
+              ],
+              const SizedBox(height: 8),
+              for (var i = 0; i < g.businesses.length; i++) _card(i, sym),
+              if (_message != null) ...[
+                const SizedBox(height: 4),
+                _notice(_message!, danger: true),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('ЗАКРЫТЬ', style: kText(11, color: InkColors.red2, weight: FontWeight.w900, ls: 1.2)),
+        ),
+      ],
+    );
+  }
+
+  Widget _card(int i, String sym) {
+    final g = widget.g;
+    final b = g.businesses[i];
+    final stake = Balance.dealsVentureStakeShare;
+    final valuation = Balance.dealsVentureProfitMultiple * g.businessExpectedMonthly(b, withBoost: false);
+    final proceeds = valuation * stake;
+    final room = b.investorStake + stake <= 1.0 + 1e-9;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: HardBox(
+        color: room ? InkColors.cream : InkColors.offBg,
+        radius: 10,
+        border: 2.5,
+        shadow: room ? kShadowMd : null,
+        padding: const EdgeInsets.all(9),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('${b.kind.shortName} · доля инвестора ${(b.investorStake * 100).round()}%', style: rText(11, ls: 0.6, height: 1.15)),
+            const SizedBox(height: 4),
+            DealRow('Оценка (${Balance.dealsVentureProfitMultiple.toStringAsFixed(0)}× прибыли)', fmtMoney(sym, valuation), bold: true),
+            DealRow('На счёт', fmtMoney(sym, proceeds), bold: true, color: InkColors.green),
+            DealRow('Прибыль бизнеса', '−${(stake * 100).round()}% навсегда', color: InkColors.red2),
+            DealRow('Цена в действиях', 'не тратится (0)'),
+            const SizedBox(height: 6),
+            room
+                ? _dealConfirm(
+                    label: 'ПРИВЛЕЧЬ ${fmtMoney(sym, proceeds)}',
+                    busy: _busy,
+                    color: InkColors.purple,
+                    bottomColor: InkColors.purple2,
+                    onPressed: () {
+                      if (_busy) return;
+                      _busy = true;
+                      final got = g.raiseVenture(index: i);
+                      if (got > 0.01) {
+                        Navigator.of(context).pop();
+                        return;
+                      }
+                      _busy = false;
+                      setState(() => _message = g.log.isNotEmpty ? g.log.last.text : 'Раунд не прошёл.');
+                    },
+                  )
+                : _dealConfirm(label: 'ДОЛЯ ИНВЕСТОРА УЖЕ 100%', busy: true, onPressed: null),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------- Флип недвижимости ----------
+
+Future<void> showFlipDialog(BuildContext context, GameState g) {
+  return showDialog<void>(context: context, builder: (_) => _FlipDialog(g: g));
+}
+
+class _FlipDialog extends StatefulWidget {
+  final GameState g;
+  const _FlipDialog({required this.g});
+
+  @override
+  State<_FlipDialog> createState() => _FlipDialogState();
+}
+
+class _FlipDialogState extends State<_FlipDialog> {
+  String? _message;
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = widget.g;
+    final sym = g.c.symbol;
+    final price = g.homePrice * Balance.dealsFlipDiscountShare;
+    final sale = price * (1 + Balance.dealsFlipProfitPct / 100);
+    final hold = Balance.dealsFlipHoldMonths;
+    final discount = ((1 - Balance.dealsFlipDiscountShare) * 100).round();
+    final canTake = g.cash + 1e-6 >= price && g.flipValue <= 0.01 && g.flipMonths <= 0 && !_busy;
+    return AlertDialog(
+      backgroundColor: InkColors.paper,
+      surfaceTintColor: Colors.transparent,
+      shape: _paperShape(),
+      titlePadding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      title: Row(
+        children: [
+          Expanded(child: Text('ФЛИП НЕДВИЖИМОСТИ', style: rText(18, ls: 1))),
+          PillTag('+${Balance.dealsFlipProfitPct.round()}% ЗА $hold МЕС', bg: InkColors.orange, fg: Colors.white),
+        ],
+      ),
+      content: SizedBox(
+        width: 350,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _dealIntro(
+                'Покупка объекта с дисконт $discount% и продажа через $hold месяцев. Деньги списываются сразу и заморожены до продажи '
+                '— в капитал не входят. Действие не тратится (0).',
+              ),
+              const SizedBox(height: 8),
+              HardBox(
+                color: InkColors.cream,
+                radius: 10,
+                border: 2.5,
+                shadow: kShadowSm,
+                padding: const EdgeInsets.all(9),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    DealRow('Цена покупки (дисконт $discount%)', fmtMoney(sym, price), bold: true),
+                    DealRow('Рыночная цена', fmtMoney(sym, g.homePrice)),
+                    DealRow('Продажа через $hold мес', fmtMoney(sym, sale), bold: true, color: InkColors.green),
+                    DealRow('Доход', '+${Balance.dealsFlipProfitPct.round()}%', color: InkColors.green),
+                    DealRow('Заморожено', 'в капитал не входит', color: InkColors.red2),
+                    DealRow('Цена в действиях', 'не тратится (0)'),
+                    DealRow('Наличные после покупки', fmtMoney(sym, g.cash - price), color: g.cash >= price ? InkColors.green : InkColors.red2),
+                    const SizedBox(height: 6),
+                    _dealConfirm(
+                      label: 'ВЗЯТЬ ФЛИП ЗА ${fmtMoney(sym, price)}',
+                      busy: !canTake,
+                      color: InkColors.orange,
+                      bottomColor: const Color(0xFFB35A12),
+                      onPressed: () {
+                        if (_busy) return;
+                        _busy = true;
+                        if (g.startFlip()) {
+                          Navigator.of(context).pop();
+                          return;
+                        }
+                        _busy = false;
+                        setState(() => _message = g.log.isNotEmpty ? g.log.last.text : 'Флип не оформлен.');
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              if (g.cash + 1e-6 < price) ...[
+                const SizedBox(height: 8),
+                _notice('Наличных не хватает: не достаёт ${fmtMoney(sym, price - g.cash)}.', danger: true),
+              ],
+              if (_message != null) ...[
+                const SizedBox(height: 8),
+                _notice(_message!, danger: true),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('ЗАКРЫТЬ', style: kText(11, color: InkColors.red2, weight: FontWeight.w900, ls: 1.2)),
+        ),
+      ],
+    );
+  }
+}

@@ -46,7 +46,7 @@ void main() {
         if (g.boardCard != null) {
           g.resolveBoardCard(0);
         } else if (g.month >= g.monthsTarget) {
-          g.finishTime();
+          g.finishVoluntary();
         } else {
           g.rollBoardDice();
         }
@@ -126,7 +126,7 @@ void main() {
             if (card != null) {
               g.resolveBoardCard(0);
             } else if (g.month >= g.monthsTarget) {
-              g.finishTime();
+              g.finishVoluntary();
             } else if (g.actionsLeft > 0) {
               // Политика: покупаем самый дешёвый доступный по наличным бизнес; если
               // банк доступен и кредита ещё нет — пробуем занять недостающее раз в месяц.
@@ -222,7 +222,7 @@ void main() {
               }
               g.resolveBoardCard(0);
             } else if (g.month >= g.monthsTarget) {
-              g.finishTime();
+              g.finishVoluntary();
             } else {
               g.rollBoardDice();
             }

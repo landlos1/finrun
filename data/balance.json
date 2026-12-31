@@ -1,7 +1,7 @@
 {
   "meta": {
     "version": "1.0",
-    "updatedAt": "2026-12-27",
+    "updatedAt": "2026-12-31",
     "note": "Единый источник констант «ФинБег» (v1.0). Правка здесь → node tools/gen-balance.mjs [--check] → app/lib/data/balance_data.dart + docs/balance.js. units фиксирует единицы каждой константы; events.cardWeights — веса карточек; cycle — экономический цикл; deals — сделки с плечом; cards — 18 карточек §4; car — авто; expansion — «Расширенные финансы»."
   },
   "units": {
@@ -138,16 +138,22 @@
       "cycle.growthStockMult": "multiplier",
       "cycle.peakRentalMult": "multiplier",
       "cycle.phaseMonths": "months",
-      "deals.businessSaleMultiple": "multiplier",
+      "deals.businessSaleMaxShare": "share",
+      "deals.businessSaleShare": "share",
       "deals.consumerLoanTermMonths": "months",
+      "deals.flipCooldownMonths": "months",
       "deals.flipDiscountShare": "share",
+      "deals.flipEarlyExitPct": "percent",
       "deals.flipHoldMonths": "months",
+      "deals.flipMaxCashShare": "share",
       "deals.flipProfitPct": "percent",
+      "deals.flipProfitSigma": "share",
       "deals.franchisePriceMult": "multiplier",
       "deals.mortgageLtvShare": "share",
       "deals.mortgageTermMonths": "months",
       "deals.refinanceFeeShare": "share",
       "deals.subletCapShare": "share",
+      "deals.ventureCycleFactor": "multiplier",
       "deals.ventureProfitMultiple": "multiplier",
       "deals.ventureStakeShare": "share",
       "events.cardWeights": "weight",
@@ -205,6 +211,8 @@
       "gender.femaleIncomeBase": "multiplier",
       "gender.femaleIncomeEqualityShare": "share",
       "inflation.expensesIndexShare": "share",
+      "inflation.expensesIndexShareHyper": "share",
+      "inflation.hyperInflationThresholdPct": "annual_pct",
       "inflation.incomeIndexShare": "share",
       "inflation.incomeLagMonths": "months",
       "inflation.rentIndexShare": "share",
@@ -258,6 +266,7 @@
       "tax.stepPp": "percent",
       "time.actionsPerMonth": "count",
       "time.freedomStableMonths": "months",
+      "time.freedomTargetShareByTier": "share",
       "time.monthsTarget": "months",
       "time.openEnded": "count",
       "time.survivalPillowMonths": "months"
@@ -268,7 +277,13 @@
     "actionsPerMonth": 3,
     "openEnded": 1,
     "freedomStableMonths": 3,
-    "survivalPillowMonths": 3
+    "survivalPillowMonths": 3,
+    "freedomTargetShareByTier": [
+      0.6,
+      0.7,
+      0.85,
+      1.0
+    ]
   },
   "expenses": {
     "baseShare": 0.6,
@@ -331,6 +346,8 @@
     "incomeIndexShare": 0.7,
     "incomeLagMonths": 2,
     "expensesIndexShare": 1,
+    "expensesIndexShareHyper": 0.9,
+    "hyperInflationThresholdPct": 100,
     "rentIndexShare": 0.8,
     "worldInflationAnchorPct": 2
   },
@@ -696,11 +713,17 @@
     "refinanceFeeShare": 0.01,
     "ventureStakeShare": 0.2,
     "ventureProfitMultiple": 18,
+    "ventureCycleFactor": 0.5,
     "franchisePriceMult": 1.15,
-    "businessSaleMultiple": 14,
+    "businessSaleShare": 0.9,
+    "businessSaleMaxShare": 0.95,
     "flipDiscountShare": 0.7,
+    "flipEarlyExitPct": 15,
     "flipHoldMonths": 6,
     "flipProfitPct": 18,
+    "flipProfitSigma": 0.25,
+    "flipCooldownMonths": 12,
+    "flipMaxCashShare": 0.6,
     "subletCapShare": 0.5,
     "consumerLoanTermMonths": [
       6,

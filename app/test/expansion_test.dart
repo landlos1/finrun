@@ -321,9 +321,12 @@ void main() {
     final g = newGame(byIso('USA'), seed: 1, expanded: true);
     g.deposit = 5000000;
     g.setSubscription(true);
-    expect(g.freedomTarget, closeTo(g.monthlyExpenses + g.subscriptionMonthly, 0.01));
+    // B-1: цель свободы — доля расходов по tier (USA — tier 1 → 0.6).
+    final share = Balance.freedomTargetShareByTier[g.c.tier - 1];
+    expect(g.freedomTarget, closeTo(g.monthlyExpenses * share + g.subscriptionMonthly, 0.01));
     g.cardDebt = 1000;
-    expect(g.freedomTarget, closeTo(g.monthlyExpenses + g.subscriptionMonthly + g.cardInterestMonthly, 0.01));
+    expect(g.freedomTarget,
+        closeTo(g.monthlyExpenses * share + g.subscriptionMonthly + g.cardInterestMonthly, 0.01));
     g.cardDebt = 0;
 
     payday(g);
@@ -450,7 +453,7 @@ void main() {
         if (g.boardCard != null) {
           g.resolveBoardCard(0);
         } else if (g.month >= g.monthsTarget) {
-          g.finishTime();
+          g.finishVoluntary();
         } else {
           g.rollBoardDice();
         }

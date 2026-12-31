@@ -66,8 +66,8 @@ class _GameScreenState extends State<GameScreen> {
   int _animStep = 0;
   int _pendingSteps = 0; // сколько шагов осталось пройти фишке (для пропуска анимации)
   int _tab = 0; // 0 — доска, 1 — рынок, 2 — навыки, 3 — дневник
-  bool _milestoneClosed = false; // баннер «24 месяца позади» закрыт кнопкой «Играть дальше»
-  bool _quitArmed = false; // подтверждение «Завершить партию» (второе нажатие)
+  bool _quitArmed = false; // подтверждение «Завершить партию» / системной «Назад» (второе нажатие)
+  Timer? _quitTimer; // armed-состояние живёт 5 секунд (U-3)
   String? _toast;
   AiEvents? _ai; // нейрособытия (эксперимент)
 
@@ -102,10 +102,43 @@ class _GameScreenState extends State<GameScreen> {
     _walkTimer?.cancel();
     _pauseTimer?.cancel();
     _toastTimer?.cancel();
+    _quitTimer?.cancel();
     super.dispose();
   }
 
   // ---------- Служебное ----------
+
+  /// Включить режим подтверждения выхода (U-3): действует 5 секунд, дальше
+  /// требуется новое подтверждение — случайное двойное нажатие не убивает партию.
+  void _armQuit(String hint) {
+    _quitTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _quitArmed = true);
+    _showToast(hint);
+    _quitTimer = Timer(const Duration(seconds: 5), () {
+      if (!mounted) return;
+      setState(() => _quitArmed = false);
+    });
+  }
+
+  /// Снять подтверждение выхода: по таймауту, кнопкой «ОТМЕНА» или сменой вкладки.
+  void _disarmQuit() {
+    _quitTimer?.cancel();
+    _quitTimer = null;
+    if (!mounted || !_quitArmed) return;
+    setState(() => _quitArmed = false);
+  }
+
+  /// Аппаратная кнопка «Назад» на Android (U-11): первый раз — подтверждение,
+  /// второй раз в течение 5 секунд — выход из партии (прогресс не сохраняется).
+  void _handleSystemBack() {
+    if (_quitArmed) {
+      _quitTimer?.cancel();
+      Navigator.of(context).pop();
+      return;
+    }
+    _armQuit('ВЫЙТИ ИЗ ПАРТИИ? ПРОГРЕСС НЕ СОХРАНИТСЯ — НАЖМИ «НАЗАД» ЕЩЁ РАЗ');
+  }
 
   void _showToast(String message) {
     _toastTimer?.cancel();
@@ -138,7 +171,7 @@ class _GameScreenState extends State<GameScreen> {
   static const Duration _kStopPause = Duration(milliseconds: 150);
 
   void _roll() {
-    if (_rolling || _moving || g.finished || g.boardCard != null || g.isTimeUp) return;
+    if (_rolling || _moving || g.finished || g.boardCard != null) return;
     // Быстрый режим: без анимации — сразу бросок, движение и результат хода.
     if (widget.skipAnimation) {
       setState(() {
@@ -285,20 +318,29 @@ class _GameScreenState extends State<GameScreen> {
         ),
       );
     }
-    return FrameScaffold(
-      child: Stack(
-        children: [
-          Column(
-            children: [
-              _topBar(),
-              Expanded(child: _tabBody()),
-              if (_tab == 0) _rollArea(),
-              _bottomNav(),
-            ],
-          ),
-          if (g.boardCard != null) _eventOverlay(),
-          if (_toast != null) _toastView(),
-        ],
+    return PopScope(
+      // Android: системная «Назад» не закрывает партию мгновенно (U-11) —
+      // выход только после подтверждения, как у кнопки «ЗАВЕРШИТЬ ПАРТИЮ».
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _handleSystemBack();
+      },
+      child: FrameScaffold(
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                _topBar(),
+                Expanded(child: _tabBody()),
+                if (_tab == 0) _rollArea(),
+                _bottomNav(),
+              ],
+            ),
+            if (g.boardCard != null) _eventOverlay(),
+            if (_toast != null) _toastView(),
+          ],
+        ),
       ),
     );
   }
@@ -320,7 +362,8 @@ class _GameScreenState extends State<GameScreen> {
 
   Widget _topBar() {
     final sym = g.c.symbol;
-    final cashMedal = _medal(fmtMoneySp(sym, g.cash), bg: InkColors.ink, fg: InkColors.gold);
+    final narrow = MediaQuery.sizeOf(context).width < 360; // U-8: узкий экран 320 px
+    final cashMedal = _medal(fmtMoneySp(sym, g.cash), bg: InkColors.ink, fg: InkColors.gold, fs: narrow ? 8.5 : 10);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
       child: Row(
@@ -332,7 +375,7 @@ class _GameScreenState extends State<GameScreen> {
               children: [
                 Text(
                   'ФИНБЕГ',
-                  style: rText(17, color: InkColors.red, ls: 1, height: 1.0, shadows: const [Shadow(color: InkColors.ink, offset: Offset(2, 2))]),
+                  style: rText(narrow ? 15 : 17, color: InkColors.red, ls: 1, height: 1.0, shadows: const [Shadow(color: InkColors.ink, offset: Offset(2, 2))]),
                 ),
                 const SizedBox(height: 2),
                 FittedBox(
@@ -340,7 +383,7 @@ class _GameScreenState extends State<GameScreen> {
                   alignment: Alignment.centerLeft,
                   child: Text(
                     '${g.c.name.toUpperCase()} · ${g.gender.ruName.toUpperCase()}',
-                    style: kText(6.5, weight: FontWeight.w800, ls: 1.8, height: 1.1),
+                    style: kText(narrow ? 5.5 : 6.5, weight: FontWeight.w800, ls: 1.8, height: 1.1),
                   ),
                 ),
               ],
@@ -348,12 +391,12 @@ class _GameScreenState extends State<GameScreen> {
           ),
           const SizedBox(width: 6),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 104),
-            child: FittedBox(fit: BoxFit.scaleDown, child: _medal(g.openEnded ? 'МЕСЯЦ ${g.month}' : 'МЕСЯЦ ${g.month}/${g.monthsTarget}', bg: InkColors.gold, fg: InkColors.ink)),
+            constraints: BoxConstraints(maxWidth: narrow ? 84 : 104),
+            child: FittedBox(fit: BoxFit.scaleDown, child: _medal('МЕСЯЦ ${g.month}', bg: InkColors.gold, fg: InkColors.ink, fs: narrow ? 8.5 : 10)),
           ),
           const SizedBox(width: 6),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 118),
+            constraints: BoxConstraints(maxWidth: narrow ? 96 : 118),
             child: FittedBox(fit: BoxFit.scaleDown, child: cashMedal),
           ),
         ],
@@ -361,16 +404,16 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
-  Widget _medal(String text, {required Color bg, required Color fg}) {
+  Widget _medal(String text, {required Color bg, required Color fg, double fs = 10}) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      padding: EdgeInsets.symmetric(horizontal: fs >= 10 ? 8 : 6, vertical: fs >= 10 ? 5 : 4),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: InkColors.ink, width: 2.5),
         boxShadow: kShadowSm,
       ),
-      child: Text(text, style: mText(10, color: fg, ls: 0.6)),
+      child: Text(text, style: mText(fs, color: fg, ls: 0.6)),
     );
   }
 
@@ -387,8 +430,40 @@ class _GameScreenState extends State<GameScreen> {
           _board(),
           _logCard(),
           _assetsRow(),
+          if (g.flipValue > 0.01) _flipTile(),
           _ticker(),
         ],
+      ),
+    );
+  }
+
+  /// U-9: индикатор замороженного флипа — деньги списаны, возврат через N месяцев.
+  Widget _flipTile() {
+    final sym = g.c.symbol;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: HardBox(
+        color: InkColors.orange,
+        radius: 8,
+        border: 2.5,
+        shadow: kShadowSm,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            Text('⌂', style: rText(13, color: Colors.white, height: 1.0)),
+            const SizedBox(width: 7),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'ФЛИП · через ${g.flipMonths} мес вернётся ${fmtMoney(sym, g.flipValue)} — заморожено, в капитал не входит',
+                  style: kText(9.5, weight: FontWeight.w900, color: Colors.white, ls: 0.4, height: 1.2),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -411,8 +486,10 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Widget _tile(String k, String v, {Color bg = InkColors.paper2, Color valueColor = InkColors.ink}) {
+    // U-8: на узком экране (320 px) шаг шрифта меньше, чтобы 4 плитки не резались.
+    final narrow = MediaQuery.sizeOf(context).width < 360;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+      padding: EdgeInsets.symmetric(horizontal: narrow ? 3 : 4, vertical: 6),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(8),
@@ -424,12 +501,12 @@ class _GameScreenState extends State<GameScreen> {
         children: [
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(k, style: kText(7.5, weight: FontWeight.w800, ls: 0.5, height: 1.1).copyWith(color: InkColors.ink.withValues(alpha: 0.75))),
+            child: Text(k, style: kText(narrow ? 6.5 : 7.5, weight: FontWeight.w800, ls: 0.5, height: 1.1).copyWith(color: InkColors.ink.withValues(alpha: 0.75))),
           ),
           const SizedBox(height: 2),
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(v, style: mText(13, color: valueColor)),
+            child: Text(v, style: mText(narrow ? 11 : 13, color: valueColor)),
           ),
         ],
       ),
@@ -438,6 +515,17 @@ class _GameScreenState extends State<GameScreen> {
 
   Widget _goalBar() {
     final p = g.freedomProgress.clamp(0.0, 1.0).toDouble();
+    final sym = g.c.symbol;
+    // U-6: у страны с целью «выжить» (КНДР) шкала подписана по-другому —
+    // вместо «СВОБОДА · 0%» игрок видит цель, реальное покрытие и требование «без долгов».
+    final String label;
+    if (g.survivalGoal) {
+      final debtFree = g.totalDebt <= 1;
+      label = 'ЦЕЛЬ ВЫЖИТЬ · ${(p * 100).round()}% · ${fmtMoney(sym, g.gold)} / ${fmtMoney(sym, g.freedomTarget)}'
+          '${debtFree ? ' · БЕЗ ДОЛГОВ' : ' · ДОЛГИ ЕСТЬ'}';
+    } else {
+      label = 'СВОБОДА · ${(p * 100).round()}%';
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
       child: SizedBox(
@@ -453,9 +541,12 @@ class _GameScreenState extends State<GameScreen> {
             children: [
               CustomPaint(painter: StripedPainter(fraction: p, a: InkColors.teal, b: InkColors.teal2, stripe: 8)),
               Center(
-                child: Text(
-                  'СВОБОДА · ${(p * 100).round()}%',
-                  style: rText(10, ls: 1.4, shadows: const [Shadow(color: Color(0xCCFFFFFF), offset: Offset(0, 1))]),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    style: rText(10, ls: 1.4, shadows: const [Shadow(color: Color(0xCCFFFFFF), offset: Offset(0, 1))]),
+                  ),
                 ),
               ),
             ],
@@ -783,6 +874,7 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Widget _ticker() {
+    final sym = g.c.symbol;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
       child: HardBox(
@@ -807,6 +899,10 @@ class _GameScreenState extends State<GameScreen> {
                     TextSpan(text: '${g.depositRateNow.toStringAsFixed(1)}%', style: mText(9, color: InkColors.red2)),
                     TextSpan(text: ' · КРЕДИТ ', style: kText(9, weight: FontWeight.w800, ls: 0.3, height: 1.2)),
                     TextSpan(text: '${g.c.lendingRate.toStringAsFixed(1)}%', style: mText(9, color: InkColors.red2)),
+                    if (g.flipValue > 0.01) ...[
+                      TextSpan(text: ' · ФЛИП ', style: kText(9, weight: FontWeight.w800, ls: 0.3, height: 1.2)),
+                      TextSpan(text: '${g.flipMonths} мес · ${fmtMoney(sym, g.flipValue)}', style: mText(9, color: InkColors.orange)),
+                    ],
                     if (Balance.cycleEnabled != 0) ...[
                       TextSpan(text: ' · ЦИКЛ ', style: kText(9, weight: FontWeight.w800, ls: 0.3, height: 1.2)),
                       TextSpan(text: '${g.cyclePhaseName.toUpperCase()} ${g.cycleMonth + 1}/${Balance.cyclePhaseMonths}', style: mText(9, color: InkColors.teal2)),
@@ -824,53 +920,7 @@ class _GameScreenState extends State<GameScreen> {
   // ---------- Кнопка броска и нижняя навигация ----------
 
   Widget _rollArea() {
-    if (g.isTimeUp) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        child: HardButton.gold(
-          label: 'ПОДВЕСТИ ИТОГИ',
-          subtitle: '${g.monthsTarget} МЕСЯЦА ПОЗАДИ',
-          onPressed: () => _do(() => g.finishTime()),
-        ),
-      );
-    }
-    // Мягкий рубеж открытого горизонта (v1.0): 24-й месяц — подвести итоги или играть дальше.
-    if (g.openEnded && g.month == g.monthsTarget && !_milestoneClosed && !_rolling && !_moving && g.boardCard == null) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('${g.monthsTarget} МЕСЯЦА ПОЗАДИ: ПОДВЕСТИ ИТОГИ ИЛИ ИГРАТЬ ДАЛЬШЕ?',
-                textAlign: TextAlign.center, style: kText(9.5, weight: FontWeight.w900, ls: 0.4, height: 1.25)),
-            const SizedBox(height: 5),
-            Row(
-              children: [
-                Expanded(
-                  child: HardButton.red(
-                    label: 'ПОДВЕСТИ ИТОГИ',
-                    fontSize: 13,
-                    letterSpacing: 1.0,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                    onPressed: () => _do(() => g.finishTime()),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: HardButton.gold(
-                    label: 'ИГРАТЬ ДАЛЬШЕ',
-                    fontSize: 13,
-                    letterSpacing: 1.0,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                    onPressed: () => setState(() => _milestoneClosed = true),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
+    // Месячных ограничений нет (B-2): на 24-м месяце и дальше — обычная кнопка броска.
     final busy = _rolling || _moving;
     final canRoll = !busy && g.boardCard == null && !g.finished;
     final acts = g.actionsLeft;
@@ -930,10 +980,13 @@ class _GameScreenState extends State<GameScreen> {
             Expanded(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() {
-                  _tab = i;
-                  _toast = null;
-                }),
+                onTap: () {
+                  _disarmQuit(); // U-3: смена вкладки снимает подтверждение выхода
+                  setState(() {
+                    _tab = i;
+                    _toast = null;
+                  });
+                },
                 child: Container(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   decoration: BoxDecoration(
@@ -966,8 +1019,12 @@ class _GameScreenState extends State<GameScreen> {
     required Color color,
     VoidCallback? onTap,
     bool inkLetter = false,
+    bool explainNoActions = true,
   }) {
     final enabled = onTap != null;
+    // U-1: строки, которым не хватает действий, не только гаснут, но и объясняют
+    // причину (без записи в журнал — она уходит в тост/лог только при успехе).
+    final offHint = !enabled && explainNoActions && g.actionsLeft <= 0 ? ' · нет действий — брось кубик' : null;
     final letter = title.isEmpty ? '•' : title.substring(0, 1);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -1002,7 +1059,7 @@ class _GameScreenState extends State<GameScreen> {
                     children: [
                       Text(title, style: rText(12.5, ls: 0.6, height: 1.15)),
                       const SizedBox(height: 2),
-                      Text(sub, style: kText(9.5, weight: FontWeight.w700, color: const Color(0xFF6B5C3E), height: 1.3)),
+                      Text('$sub${offHint ?? ''}', style: kText(9.5, weight: FontWeight.w700, color: const Color(0xFF6B5C3E), height: 1.3)),
                     ],
                   ),
                 ),
@@ -1031,6 +1088,11 @@ class _GameScreenState extends State<GameScreen> {
     final estRent = g.rentalPrice * c.realEstateYield / 100 / 12 * (1 - Balance.rentalVacancyPct / 100);
     final deposit25 = g.cash * 0.25;
     final down = g.homePrice * Balance.mortgageDownPaymentShare;
+    // U-5: при ставке ниже 1% вклад замораживает деньги без дохода (КНДР — 0.0%).
+    final depositDead = g.depositRateNow < 1;
+    // U-7: параметры флипа (как в карточке события g_flip).
+    final flipPrice = g.homePrice * Balance.dealsFlipDiscountShare;
+    final flipSale = flipPrice * (1 + Balance.dealsFlipProfitPct / 100);
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
       child: Column(
@@ -1061,13 +1123,25 @@ class _GameScreenState extends State<GameScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          _actionTile(
-            title: 'ВКЛАД 25%',
-            sub: 'наличные −25% → вклад +25% · ставка ${g.depositRateNow.toStringAsFixed(1)}%',
-            trailing: '+${fmtMoney(sym, deposit25)}',
-            color: InkColors.teal,
-            onTap: act(g.cash > 1, () => _do(() => g.depositAdd(g.cash * 0.25))),
-          ),
+          if (depositDead)
+            _actionTile(
+              title: 'ВКЛАД',
+              sub: c.iso == 'PRK'
+                  ? 'в КНДР вклады не работают: ставка 0.0% — деньги просто заморозятся'
+                  : 'ставки ниже 1%: вклад не работает — деньги заморозятся без дохода',
+              trailing: '${g.depositRateNow.toStringAsFixed(1)}%',
+              color: InkColors.teal,
+              onTap: null,
+              explainNoActions: false,
+            )
+          else
+            _actionTile(
+              title: 'ВКЛАД 25%',
+              sub: 'наличные −25% → вклад +25% · ставка ${g.depositRateNow.toStringAsFixed(1)}%',
+              trailing: '+${fmtMoney(sym, deposit25)}',
+              color: InkColors.teal,
+              onTap: act(g.cash > 1, () => _do(() => g.depositAdd(g.cash * 0.25))),
+            ),
           if (g.deposit > 1)
             _actionTile(
               title: 'СНЯТЬ ВКЛАД',
@@ -1141,6 +1215,19 @@ class _GameScreenState extends State<GameScreen> {
               color: InkColors.teal,
               onTap: act(g.cash >= g.rentalPrice, () => _do(() => g.buyRental())),
             ),
+          // U-7: сделки v1.0 видны игроку не только в карточках-событиях.
+          if (c.realEstate && g.flipValue <= 0.01 && g.flipMonths <= 0)
+            _actionTile(
+              title: 'ФЛИП НЕДВИЖИМОСТИ',
+              sub: 'покупка с дисконт ${((1 - Balance.dealsFlipDiscountShare) * 100).round()}% → через ${Balance.dealsFlipHoldMonths} мес продажа '
+                  '+${Balance.dealsFlipProfitPct.round()}% · без траты действия',
+              trailing: '${fmtMoney(sym, flipPrice)} → ${fmtMoney(sym, flipSale)}',
+              color: InkColors.orange,
+              inkLetter: true,
+              onTap: (_rolling || _moving || g.finished || g.cash + 1e-6 < flipPrice)
+                  ? null
+                  : () => _openTradeDialog(() => showFlipDialog(context, g)),
+            ),
           if (g.businessAvailable && g.businesses.isNotEmpty) _businessPortfolio(sym),
           if (g.businessAvailable)
             _actionTile(
@@ -1148,7 +1235,7 @@ class _GameScreenState extends State<GameScreen> {
               sub: 'прибыль после операционных расходов, до личных налогов · риск и навык зависят от вида · 1 действие, только наличные',
               trailing: 'каталог →',
               color: InkColors.teal,
-              onTap: _openBusinessCatalog,
+              onTap: act(!g.finished, _openBusinessCatalog),
             ),
           if (!g.hasCar)
             _actionTile(
@@ -1157,7 +1244,8 @@ class _GameScreenState extends State<GameScreen> {
                   'содержание ${Balance.carOwnershipCostPct.round()}%/год · такси и курьер за 1 действие · можно в кредит',
               trailing: 'от ${fmtMoney(sym, g.carPrice)}',
               color: InkColors.navy,
-              onTap: (_rolling || _moving || g.finished) ? null : _openCarDialog,
+              // U-10: та же строка, что и у остальных покупок — гаснет при 0 действиях.
+              onTap: act(!g.finished, _openCarDialog),
             ),
           if (g.hasCar) ...[
             _actionTile(
@@ -1246,6 +1334,33 @@ class _GameScreenState extends State<GameScreen> {
                   ],
                 ),
               ),
+            // U-7: сделки v1.0 — продажа и венчурный раунд (без траты действия).
+            const SizedBox(height: 5),
+            Row(
+              children: [
+                Expanded(
+                  child: MiniButton(
+                    label: 'ПРОДАТЬ БИЗНЕС (ДО 95% ЦЕНЫ)',
+                    expand: true,
+                    fontSize: 9.5,
+                    color: InkColors.teal,
+                    bottomColor: InkColors.teal2,
+                    onPressed: () => _openTradeDialog(() => showSellBusinessDialog(context, g)),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: MiniButton(
+                    label: 'ВЕНЧУРНЫЙ РАУНД (${(Balance.dealsVentureStakeShare * 100).round()}%)',
+                    expand: true,
+                    fontSize: 9.5,
+                    color: InkColors.purple,
+                    bottomColor: InkColors.purple2,
+                    onPressed: () => _openTradeDialog(() => showVentureDialog(context, g)),
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
       ),
@@ -1487,19 +1602,44 @@ class _GameScreenState extends State<GameScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          HardButton.red(
-            label: _quitArmed ? 'НАЖМИТЕ ЕЩЁ РАЗ: ЗАВЕРШИТЬ ПАРТИЮ' : 'ЗАВЕРШИТЬ ПАРТИЮ',
-            subtitle: _quitArmed ? 'Партия завершится с итогами «выход по решению игрока»' : 'Подвести итоги досрочно (выход по решению игрока)',
-            fontSize: 12,
-            letterSpacing: 1.0,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-            onPressed: () {
-              if (_quitArmed) {
-                _do(() => g.finishVoluntary());
-              } else {
-                setState(() => _quitArmed = true);
-              }
-            },
+          Row(
+            children: [
+              Expanded(
+                child: HardButton.red(
+                  label: _quitArmed ? 'НАЖМИТЕ ЕЩЁ РАЗ: ЗАВЕРШИТЬ ПАРТИЮ' : 'ЗАВЕРШИТЬ ПАРТИЮ',
+                  subtitle: _quitArmed ? 'Партия завершится с итогами «выход по решению игрока»' : 'Подвести итоги досрочно (выход по решению игрока)',
+                  fontSize: 12,
+                  letterSpacing: 1.0,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                  onPressed: () {
+                    // U-4: досрочный выход — не раньше первой получки.
+                    if (g.month < 1) {
+                      _showToast('Ещё не было ни одной получки — сыграть месяц?');
+                      return;
+                    }
+                    if (_quitArmed) {
+                      _disarmQuit();
+                      _do(() => g.finishVoluntary());
+                    } else {
+                      _armQuit('Подтверждение: ещё раз «ЗАВЕРШИТЬ ПАРТИЮ» — итоги будут подведены');
+                    }
+                  },
+                ),
+              ),
+              if (_quitArmed) ...[
+                const SizedBox(width: 6),
+                Expanded(
+                  child: HardButton.gold(
+                    label: 'ОТМЕНА',
+                    subtitle: 'сброс через 5 с',
+                    fontSize: 12,
+                    letterSpacing: 1.0,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                    onPressed: _disarmQuit,
+                  ),
+                ),
+              ],
+            ],
           ),
           const SizedBox(height: 12),
           for (final e in entries)
@@ -1609,7 +1749,7 @@ class _GameScreenState extends State<GameScreen> {
                             children: [
                               Text(label, style: rText(11, color: Colors.white, ls: 2)),
                               const Spacer(),
-                              Text('МЕС ${g.month} / ${g.monthsTarget}', style: mText(9, color: Colors.white.withValues(alpha: 0.9), ls: 1)),
+                              Text('МЕС ${g.month}', style: mText(9, color: Colors.white.withValues(alpha: 0.9), ls: 1)),
                             ],
                           ),
                         ),

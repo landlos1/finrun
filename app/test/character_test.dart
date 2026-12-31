@@ -54,7 +54,7 @@ void main() {
           if (g.boardCard != null) {
             g.resolveBoardCard(0);
           } else if (g.month >= g.monthsTarget) {
-            g.finishTime();
+            g.finishVoluntary();
           } else {
             g.rollBoardDice();
           }

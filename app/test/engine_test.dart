@@ -27,7 +27,7 @@ void main() {
         if (g.boardCard != null) {
           g.resolveBoardCard(0);
         } else if (g.month >= g.monthsTarget) {
-          g.finishTime();
+          g.finishVoluntary();
         } else {
           g.rollBoardDice();
         }
@@ -158,28 +158,32 @@ void main() {
     expect(g.deposit, closeTo(before + before * g.c.depositRate / 100 / 12, 0.01));
   });
 
-  test('жильё: PTI ≤ 40% для ипотеки, владение 1.2%/год, ипотека не входит в DTI кредита', () {
+  test('жильё: аннуитет и PTI ≤ 40%, взнос под PTI, владение 1.2%/год, ипотека не входит в DTI кредита', () {
     final g = newGame(byIso('USA'), seed: 2);
     final price = g.homePrice;
     expect(price, closeTo(g.rentMonthly * 12 / (g.c.realEstateYield / 100), 0.01));
-    final down = price * 0.2;
-    expect(g.homePtiAfter, closeTo((price * 0.8) * 0.065 / 12 / 3900, 0.0005));
-    expect(g.homePtiAfter, lessThanOrEqualTo(g.maxPti));
+    // PTI после покупки — аннуитет на самом длинном сроке при взносе 20% (P1-5).
+    final k = annuityPayment(1, g.effectiveMortgageRate, Balance.dealsMortgageTermMonths.last);
+    expect(g.homePtiAfter, closeTo(price * 0.8 * k / 3900, 0.0005));
+    expect(g.homePtiAfter, greaterThan(g.maxPti), reason: 'при взносе 20% аннуитет не укладывается в PTI');
     g.cash = price + 1000;
     final cashBefore = g.cash;
     final expensesBefore = g.monthlyExpenses;
     g.buyHome();
-    expect(g.ownsHome, isTrue);
-    expect(g.mortgageDebt, closeTo(price * 0.8, 1));
+    expect(g.ownsHome, isTrue, reason: 'покупка проходит с взносом под PTI');
+    final down = price - g.mortgageDebt;
+    expect(down, greaterThan(price * 0.2), reason: 'взнос больше базовых 20%');
+    expect(g.mortgageDebt, closeTo(price - down, 1));
     expect(g.homeValue, closeTo(price, 1));
     expect(cashBefore - g.cash, closeTo(down, 0.01));
+    expect(g.ptiNow, lessThanOrEqualTo(g.maxPti + 1e-9), reason: 'платёж по графику в лимите PTI');
     expect(g.monthlyExpenses, lessThan(expensesBefore));
     expect(g.homeOwnershipCostMonthly, closeTo(price * 0.012 / 12, 0.01));
     expect(g.monthlyExpenses, closeTo(g.baseExpenses + g.homeOwnershipCostMonthly, 0.01));
 
     // Ипотека не входит в DTI (он по потреб. долгу и кредитам банка), но её платёж
     // учитывается в правиле §7 «платежи по всем долгам после кредита ≤ 40% дохода»:
-    // при ипотеке ~37% дохода крупный новый кредит отклоняется по нагрузке платежей.
+    // при аннуитете ~40% дохода крупный новый кредит отклоняется по нагрузке платежей.
     final offer = g.evaluateLoan(g.monthlyIncome * 2);
     expect(offer.dtiAfter, closeTo(7800 / 46800, 0.001));
     expect(offer.dtiAfter, lessThanOrEqualTo(offer.maxDti), reason: 'по DTI кредит проходит');
@@ -190,16 +194,24 @@ void main() {
     expect(g.bankLoan, 0);
     expect(g.monthlyDebtService, greaterThan(0), reason: 'платёж по ипотеке входит в обслуживание долга');
 
-    // В России ипотека при старте не проходит PTI > 40%.
+    // В России ипотека при взносе 20% не проходит по PTI — с достаточным взносом
+    // банк одобряет, без наличных на требуемый взнос — отказ.
     final rus = newGame(byIso('RUS'), seed: 2);
     rus.cash = rus.homePrice * 2;
-    final rusCash = rus.cash;
     expect(rus.homePtiAfter, greaterThan(rus.maxPti));
     rus.buyHome();
-    expect(rus.ownsHome, isFalse);
-    expect(rus.mortgageDebt, 0);
-    expect(rus.cash, rusCash);
-    expect(rus.log.last.text, contains('PTI'));
+    expect(rus.ownsHome, isTrue, reason: 'взнос под PTI одобряется');
+    expect(rus.mortgageDebt, lessThan(rus.homePrice * 0.8));
+    expect(rus.ptiNow, lessThanOrEqualTo(rus.maxPti + 1e-9));
+
+    final rusPoor = newGame(byIso('RUS'), seed: 2);
+    rusPoor.cash = rusPoor.homePrice * 0.1;
+    final rusPoorCash = rusPoor.cash;
+    rusPoor.buyHome();
+    expect(rusPoor.ownsHome, isFalse);
+    expect(rusPoor.mortgageDebt, 0);
+    expect(rusPoor.cash, rusPoorCash);
+    expect(rusPoor.log.last.text, contains('PTI'));
   });
 
   test('бизнес: каталог видов — цена, чистая прибыль после OPEX, риск и навык', () {
@@ -481,7 +493,9 @@ void main() {
   });
 
   test('инфляция асимметрична: доход 0.7×ia с лагом 2 мес, расходы 1.0×ia, аренда 0.8×ia', () {
-    final g = newGame(byIso('TUR'), seed: 1);
+    // B-7: гипер-доля расходов действует только при ia >100% и спец-механиках —
+    // EGY их не имеет, здесь проверяется базовое правило.
+    final g = newGame(byIso('EGY'), seed: 1);
     final ia = g.c.inflation;
     final gross0 = g.grossIncome;
     final base0 = g.baseExpenses;
@@ -504,13 +518,15 @@ void main() {
     expect(g.realNetWorth, closeTo(g.netWorth / g.cpi, 0.01));
   });
 
-  test('FX и золото: курс (ia − 2%), в Венесуэле золото защищает, в Швейцарии дешевеет', () {
+  test('FX и золото: курс (ia − 2%), в Венесуэле золото защищает (B-7), в Швейцарии дешевеет', () {
     final ven = newGame(byIso('VEN'), seed: 1);
     ven.gold = 1000;
     advanceMonth(ven);
     final fxVen = math.pow((1 + 2.52) / 1.02, 1 / 12).toDouble();
     expect(ven.fxIndex, closeTo(fxVen, 0.001));
-    expect(ven.gold, closeTo(1000 * fxVen, 0.5));
+    // B-7: при гиперинфляции (ia >100%) золото индексируется сильнее — ×fx².
+    expect(ven.gold, closeTo(1000 * fxVen * fxVen, 0.5),
+        reason: 'B-7: золото обгоняет индексацию расходов в гиперинфляции');
     expect(ven.cpi, greaterThan(1.1), reason: 'гиперинфляция обесценивает местную валюту');
     expect(ven.realNetWorth, closeTo(ven.netWorth / ven.cpi, 0.01));
 

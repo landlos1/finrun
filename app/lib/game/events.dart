@@ -1968,7 +1968,7 @@ List<GameEvent> buildEventDeck(GameState g) {
           concept: 'Венчурные инвестиции: деньги сейчас в обмен на долю',
           choices: [
             EventChoice('Привлечь инвестиции (+${fmtUsd(proceeds)})', (g) {
-              g.raiseVenture(index: bi);
+              g.raiseVenture(index: bi, viaEvent: true);
             }, hint: '+${fmtUsd(proceeds)} на счёт · доля инвестора ${(stake * 100).round()}% (прибыль бизнеса −${(stake * 100).round()}% навсегда)', result: 'Венчурный раунд закрыт: деньги на счёте.'),
             EventChoice('Отказаться', (g) {}, hint: 'Бизнес полностью ваш · без изменений', result: 'От инвестиций отказались.'),
           ],
@@ -1977,27 +1977,27 @@ List<GameEvent> buildEventDeck(GameState g) {
     }
   }
 
-  // IPO / продажа бизнеса по мультипликатору (v1.0)
+  // IPO / продажа бизнеса по цене B-4 (v1.0)
   if (g.businesses.isNotEmpty) {
     final bi = g.bestBusinessIndex;
     if (bi >= 0) {
       final b = g.businesses[bi];
-      final price = Balance.dealsBusinessSaleMultiple * g.businessExpectedMonthly(b, withBoost: false);
-      final gain = math.max(0.0, price - b.value);
+      final price = g.businessSalePriceOf(b);
+      final gain = math.max(0.0, price - b.value * (1 - b.investorStake));
       final tax = gain * g.capitalGainsTaxRate;
       deck.add(GameEvent(
         id: 'g_ipo',
         weight: _w('g_ipo'),
         title: 'IPO: продать бизнес',
         text: 'Инвестбанк готов вывести «${b.kind.ruName}» на биржу / продать стратегу: оценка ${fmtUsd(price)} '
-            '(${Balance.dealsBusinessSaleMultiple.toStringAsFixed(0)}× месячной прибыли), налог на прирост ${fmtUsd(tax)}, на счёт ${fmtUsd(price - tax)}.',
+            '(не выше ${((Balance.dealsBusinessSaleMaxShare) * 100).round()}% вложения), налог на прирост ${fmtUsd(tax)}, на счёт ${fmtUsd(price - tax)}.',
         tone: EventTone.choice,
         available: (g) => g.businesses.isNotEmpty,
         requires: 'Есть бизнес',
         concept: 'Оценка бизнеса и выход из актива',
         choices: [
           EventChoice('Продать «${b.kind.ruName}» за ${fmtUsd(price - tax)}', (g) {
-            g.sellBusiness(bi);
+            g.sellBusiness(bi, viaEvent: true);
           }, hint: 'На счёт ${fmtUsd(price - tax)} (после налога ${fmtUsd(tax)}) · бизнес уходит из портфеля', result: 'Бизнес продан, деньги на счёте.'),
           EventChoice('Отказаться', (g) {}, hint: 'Бизнес остаётся в портфеле', result: 'От продажи отказались.'),
         ],
@@ -2021,7 +2021,7 @@ List<GameEvent> buildEventDeck(GameState g) {
       concept: 'Флип недвижимости: дисконт и срок выхода',
       choices: [
         EventChoice('Взять флип за ${fmtUsd(price)}', (g) {
-          if (g.startFlip()) {
+          if (g.startFlip(viaEvent: true)) {
             g.log.add(GameLogEntry(g.month, 'Флип взят: ${fmtUsd(price)} → продажа через ${Balance.dealsFlipHoldMonths} мес за ${fmtUsd(sale)}.', 'action'));
           }
         }, hint: 'Списание ${fmtUsd(price)} наличными · через ${Balance.dealsFlipHoldMonths} мес вернётся ${fmtUsd(sale)} на счёт · без траты действия', result: 'Флип оформлен: продажа через ${Balance.dealsFlipHoldMonths} мес.'),

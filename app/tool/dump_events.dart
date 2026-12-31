@@ -101,7 +101,7 @@ void main() {
       '`g_mortgage_reset` (рефинансирование за ${(Balance.dealsRefinanceFeeShare * 100).round()}% долга или ставка +1.5 п.п.), '
       '`g_buy_existing_biz` (готовый бизнес со скидкой 25%), `g_franchise_offer` (франшиза ×${Balance.dealsFranchisePriceMult} с бустом +20% на 12 мес.), '
       '`g_venture_round` (${(Balance.dealsVentureStakeShare * 100).round()}% инвестору за оценку ${Balance.dealsVentureProfitMultiple.toStringAsFixed(0)}× месячной прибыли), '
-      '`g_ipo` (продажа бизнеса за ${Balance.dealsBusinessSaleMultiple.toStringAsFixed(0)}× месячной прибыли), '
+      '`g_ipo` (продажа бизнеса по цене ≈${((Balance.dealsBusinessSaleShare) * 100).round()}% вложения, потолок ${((Balance.dealsBusinessSaleMaxShare) * 100).round()}%), '
       '`g_flip` (флип недвижимости: дисконт ${((1 - Balance.dealsFlipDiscountShare) * 100).round()}%, продажа через ${Balance.dealsFlipHoldMonths} мес за +${Balance.dealsFlipProfitPct.round()}%).');
   b.writeln('- **Бизнесы (v0.6):** 7 видов (вендинг, интернет-магазин, сервис ремонта, фудтрак/киоск, арендные кладовые, кофейня по франшизе, цифровой продукт). '
       'Прибыль в карточках и отчёте — **чистая, после операционных расходов и до личных налогов**; OPEX отдельной строкой в расходах месяца не начисляется. '

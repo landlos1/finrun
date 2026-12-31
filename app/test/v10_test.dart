@@ -68,7 +68,9 @@ void main() {
     expect(Balance.dealsMortgageLtvShare, closeTo(0.8, 1e-9));
     expect(Balance.dealsVentureStakeShare, closeTo(0.2, 1e-9));
     expect(Balance.dealsVentureProfitMultiple, 18);
-    expect(Balance.dealsBusinessSaleMultiple, 14);
+    expect(Balance.dealsVentureCycleFactor, closeTo(0.5, 1e-9), reason: 'B-3: фаза цикла в оценке ±10%');
+    expect(Balance.dealsBusinessSaleShare, closeTo(0.9, 1e-9), reason: 'B-4: продажа ≈90% вложения');
+    expect(Balance.dealsBusinessSaleMaxShare, closeTo(0.95, 1e-9), reason: 'B-4: потолок 95% вложения');
     expect(Balance.dealsFlipDiscountShare, closeTo(0.7, 1e-9));
     expect(Balance.dealsFlipHoldMonths, 6);
     expect(Balance.dealsFlipProfitPct, 18);
@@ -81,7 +83,7 @@ void main() {
 
   // ======================= ОТКРЫТЫЙ ГОРИЗОНТ =======================
 
-  test('v1.0: открытый горизонт — после 24-го месяца партия продолжается, «Подвести итоги» → quit', () {
+  test('v1.0: месячных ограничений нет — после 24-го месяца партия продолжается (B-2)', () {
     final g = newGame(byIso('CHE'), seed: 1);
     expect(g.openEnded, isTrue);
     g.cash = 10000000;
@@ -91,25 +93,20 @@ void main() {
     }
     expect(g.month, 23);
     expect(g.finished, isFalse);
-    // До рубежа finishTime ничего не делает.
-    g.finishTime();
-    expect(g.finished, isFalse, reason: 'итоги доступны только с 24-го месяца');
 
     payday(g);
     expect(g.month, 24);
-    expect(g.finished, isFalse, reason: 'мягкий рубеж: игра не заканчивается сама');
-    expect(g.isTimeUp, isFalse, reason: 'в открытом горизонте время не вышло');
+    expect(g.finished, isFalse, reason: 'B-2: месяц 24 — только счётчик, а не ограничение');
 
     // Играем дальше — 25-й и 30-й месяц не завершают партию.
     for (var i = 0; i < 6; i++) {
       payday(g);
     }
     expect(g.month, 30);
-    expect(g.finished, isFalse);
-    expect(g.isTimeUp, isFalse);
+    expect(g.finished, isFalse, reason: 'B-2: партия не закрывается по месячному рубежу');
 
-    // Игрок сам подводит итоги.
-    g.finishTime();
+    // Итоги подводит только сам игрок (Дневник → «Завершить партию»).
+    g.finishVoluntary();
     expect(g.finished, isTrue);
     expect(g.finishReason, 'quit');
     expect(g.freedom, isFalse);
@@ -128,9 +125,8 @@ void main() {
     expect(g.finishReason, 'quit');
     expect(g.freedom, isFalse);
     expect(g.bankrupt, isFalse);
-    // Повторный вызов и finishTime ничего не ломают.
+    // Повторный вызов ничего не ломает.
     g.finishVoluntary();
-    g.finishTime();
     expect(g.finishReason, 'quit');
   });
 
@@ -319,17 +315,19 @@ void main() {
 
   // ======================= СДЕЛКИ v1.0 =======================
 
-  test('v1.0: продажа бизнеса — 14× месячной прибыли, налог на прирост, бизнес уходит из портфеля', () {
+  test('v1.0: продажа бизнеса — ≈90% вложения с потолком 95%, налог на прирост, бизнес уходит из портфеля', () {
     final g = newGame(byIso('USA'), seed: 1);
     g.cash = 1000000;
     g.buyBusiness(BusinessKind.repair);
     final b = g.businesses.single;
     g.skills[b.kind.skill] = Balance.skillMax; // прокачанный навык поднимает прибыль бизнеса
-    final expected = g.businessExpectedMonthly(b, withBoost: false);
-    final price = Balance.dealsBusinessSaleMultiple * expected;
+    final price = g.businessSalePriceOf(b);
+    expect(price, lessThanOrEqualTo(b.value * Balance.dealsBusinessSaleMaxShare + 0.01),
+        reason: 'B-4: цена не выше 95% вложения');
+    // При потолке 95% вложения прибыли к вложенному нет — налога на прирост не возникает.
     final gain = price - b.value;
-    expect(gain, greaterThan(0));
-    final tax = gain * g.capitalGainsTaxRate;
+    expect(gain, lessThan(0), reason: 'B-4: «купил-продал» с убытком к покупной цене');
+    final tax = gain > 0 ? gain * g.capitalGainsTaxRate : 0.0;
     final net = price - tax;
     final cashBefore = g.cash;
 
@@ -342,16 +340,21 @@ void main() {
     expect(g.sellBusiness(0), 0);
   });
 
-  test('v1.0: венчурный раунд — 20% за 18× месячной прибыли, доля инвестора уменьшает прибыль', () {
+  test('v1.0: венчурный раунд — оценка по нормализованной прибыли (B-3), 20% за оценку, доля инвестора уменьшает прибыль', () {
     final g = newGame(byIso('USA'), seed: 1);
     g.cash = 1000000;
     g.buyBusiness(BusinessKind.vending);
     final b = g.businesses.single;
     final profitBefore = g.businessExpectedMonthly(b, withBoost: false);
-    final valuation = Balance.dealsVentureProfitMultiple * profitBefore;
+    // B-3: оценка = 18 × прибыль без цикла × (1 + (цикл − 1) × ventureCycleFactor).
+    final cycle = g.cycleBusinessMult;
+    final normalized = profitBefore / cycle;
+    final cycleAdj = 1 + (cycle - 1) * Balance.dealsVentureCycleFactor;
+    final valuation = Balance.dealsVentureProfitMultiple * normalized * cycleAdj;
     final cashBefore = g.cash;
 
-    final proceeds = g.raiseVenture();
+    // Через событие (viaEvent) раунд бесплатен и не требует действия.
+    final proceeds = g.raiseVenture(viaEvent: true);
     expect(proceeds, closeTo(valuation * Balance.dealsVentureStakeShare, 0.01));
     expect(g.cash, closeTo(cashBefore + proceeds, 0.01));
     expect(b.investorStake, closeTo(Balance.dealsVentureStakeShare, 1e-9));
@@ -361,15 +364,23 @@ void main() {
 
     // Ещё 4 раунда — доля инвестора доходит до 100%, шестой раунд невозможен.
     for (var i = 0; i < 4; i++) {
-      expect(g.raiseVenture(), greaterThan(0), reason: 'раунд ${i + 2}');
+      expect(g.raiseVenture(viaEvent: true), greaterThan(0), reason: 'раунд ${i + 2}');
     }
     expect(b.investorStake, closeTo(1.0, 1e-9));
     expect(g.businessExpectedMonthly(b, withBoost: false), closeTo(0, 0.01));
-    expect(g.raiseVenture(), 0, reason: 'продать больше 100% нельзя');
+    expect(g.raiseVenture(viaEvent: true), 0, reason: 'продать больше 100% нельзя');
+
+    // Путь из UI тратит действие (P0-1).
+    final ui = newGame(byIso('USA'), seed: 1);
+    ui.cash = 1000000;
+    ui.buyBusiness(BusinessKind.vending);
+    final a0 = ui.actionsLeft;
+    expect(ui.raiseVenture(), greaterThan(0), reason: 'раунд из UI проходит при наличии действия');
+    expect(ui.actionsLeft, a0 - 1, reason: 'P0-1: раунд из UI стоит действие');
 
     // Без бизнеса раунд не проводится.
     final empty = newGame(byIso('USA'), seed: 1);
-    expect(empty.raiseVenture(), 0);
+    expect(empty.raiseVenture(viaEvent: true), 0);
   });
 
   test('v1.0: франшиза — покупка по особой цене с временным бустом +20% на 2 мес', () {
@@ -409,23 +420,25 @@ void main() {
     expect(prk.buyBusinessDeal(BusinessKind.coffee, 100), isFalse);
   });
 
-  test('v1.0: флип недвижимости — дисконт 30%, продажа через 6 мес за +18%', () {
+  test('v1.0: флип недвижимости — дисконт 30%, продажа через 6 мес, прибыль случайна (B-6)', () {
     final g = newGame(byIso('USA'), seed: 1);
     g.cash = g.homePrice * 1.5;
     final price = g.homePrice * Balance.dealsFlipDiscountShare;
-    final sale = price * (1 + Balance.dealsFlipProfitPct / 100);
     final cash0 = g.cash;
 
     expect(g.startFlip(), isTrue);
     expect(g.cash, closeTo(cash0 - price, 0.01));
-    expect(g.flipValue, closeTo(sale, 0.01));
+    // B-6: ожидаемая продажа — случайная величина около +18%, вложение сохранено для налога.
+    final expected = g.flipValue;
+    expect(expected, greaterThan(0));
+    expect(g.flipCost, closeTo(price, 0.01));
     expect(g.flipMonths, Balance.dealsFlipHoldMonths);
     expect(g.startFlip(), isFalse, reason: 'второй флип поверх активного не берётся');
 
     for (var i = 0; i < Balance.dealsFlipHoldMonths - 1; i++) {
       payday(g);
       expect(g.flipMonths, Balance.dealsFlipHoldMonths - 1 - i);
-      expect(g.flipValue, closeTo(sale, 0.01), reason: 'до срока деньги заморожены');
+      expect(g.flipValue, closeTo(expected, 0.01), reason: 'до срока деньги заморожены');
     }
     expect(g.finished, isFalse);
 
@@ -444,23 +457,33 @@ void main() {
 
   // ======================= ИПОТЕКА: LTV 80%, PTI, РЕФИНАНСИРОВАНИЕ =======================
 
-  test('v1.0: ипотека — первый взнос 20% (LTV 0.8), PTI от нового долга, нехватка взноса блокирует', () {
+  test('v1.0: ипотека — аннуитет по графику, PTI от платежа, нехватка взноса блокирует (P1-5)', () {
     final g = newGame(byIso('USA'), seed: 1);
     expect(g.c.realEstate, isTrue);
     final price = g.homeBuyPrice;
-    expect(g.homePtiAfter, lessThanOrEqualTo(g.maxPti));
-    g.cash = price;
+    // При взносе 20% аннуитет даже на 180 мес не укладывается в PTI — банк требует больший взнос.
+    expect(g.homePtiAfter, greaterThan(g.maxPti), reason: 'взнос 20% не проходит по PTI в США');
+    g.cash = price; // хватает на требуемый взнос
     final actions0 = g.actionsLeft;
 
     g.buyHome();
-    expect(g.ownsHome, isTrue);
+    expect(g.ownsHome, isTrue, reason: 'покупка проходит с увеличенным взносом');
     expect(g.homeValue, closeTo(price, 0.01));
-    expect(g.mortgageDebt, closeTo(price * Balance.dealsMortgageLtvShare, 0.01));
-    expect(g.mortgageDebt, closeTo(price * 0.8, 0.01));
-    expect(g.cash, closeTo(price * Balance.dealsMortgageLtvShare, 0.01), reason: 'после взноса 20% остаётся 80% цены');
-    expect(g.cash, closeTo(price * 0.8, 0.01));
+    final down = price - g.mortgageDebt;
+    expect(down, greaterThan(price * (1 - Balance.dealsMortgageLtvShare)),
+        reason: 'взнос больше базовых 20% — под PTI');
+    expect(g.mortgageDebt, lessThan(price * Balance.dealsMortgageLtvShare));
+    expect(g.cash, closeTo(g.mortgageDebt, 0.01), reason: 'cash = цена − взнос = сумма долга');
     expect(g.actionsLeft, actions0 - 1);
-    expect(g.ptiNow, closeTo(g.mortgageDebt * g.effectiveMortgageRate / 100 / 12 / g.monthlyIncome, 1e-9));
+    expect(g.mortgagePayment, greaterThan(0), reason: 'аннуитет назначен');
+    expect(g.mortgageMonthsLeft, Balance.dealsMortgageTermMonths.last, reason: 'срок — самый длинный (180 мес)');
+    expect(g.ptiNow, closeTo(g.mortgagePayment / g.monthlyIncome, 1e-9), reason: 'PTI считается от аннуитета');
+    expect(g.ptiNow, lessThanOrEqualTo(g.maxPti + 1e-9), reason: 'платёж укладывается в лимит PTI');
+
+    // Тело долга гасится с первой получкой (P1-5).
+    final debt0 = g.mortgageDebt;
+    payday(g);
+    expect(g.mortgageDebt, lessThan(debt0), reason: 'P1-5: аннуитет гасит тело долга');
 
     // Не хватает на первый взнос — покупка не проходит, действие не тратится.
     final poor = newGame(byIso('USA'), seed: 1);
@@ -727,13 +750,14 @@ void main() {
     eventById(gIpo2, 'g_ipo').choices[1].apply(gIpo2);
     expect(gIpo2.businesses.length, 1);
 
-    // g_flip: старт флипа со счёта, объект в работе.
+    // g_flip: старт флипа со счёта, объект в работе (B-6: нужен запас наличных под лимит 60%).
     final gFlip = richV10(byIso('USA'));
+    gFlip.cash = gFlip.homePrice * 2;
     final flipPrice = gFlip.homePrice * Balance.dealsFlipDiscountShare;
     final cashFlip = gFlip.cash;
     eventById(gFlip, 'g_flip').choices[0].apply(gFlip);
     expect(gFlip.flipMonths, Balance.dealsFlipHoldMonths);
-    expect(gFlip.flipValue, closeTo(flipPrice * (1 + Balance.dealsFlipProfitPct / 100), 0.01));
+    expect(gFlip.flipValue, greaterThan(0), reason: 'B-6: ожидаемая продажа случайна, но положительна');
     expect(gFlip.cash, closeTo(cashFlip - flipPrice, 0.01));
     // Пока флип активен, карточки флипа в колоде нет.
     expect(gFlip.availableEvents().any((e) => e.id == 'g_flip'), isFalse);

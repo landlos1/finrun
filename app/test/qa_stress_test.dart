@@ -155,45 +155,53 @@ void main() {
       final sold = g.sellBusiness(0);
       final raised = g.raiseVenture();
       final flipped = g.startFlip();
-      print('QA БАГ-01: после finish sellBusiness=$sold (бизнесов было $n, стало ${g.businesses.length}), '
+      print('QA БАГ-01 (после P0-1): после finish sellBusiness=$sold (бизнесов $n), '
           'raiseVenture=$raised, startFlip=$flipped, Δcash=${g.cash - cash}');
-      // Текущее (некорректное) поведение: сделки проходят и после конца игры.
-      expect(g.businesses.length, lessThan(n), reason: 'БАГ-01: sellBusiness не проверяет finished');
-      expect(g.flipValue, greaterThan(0), reason: 'БАГ-01: startFlip не проверяет finished');
+      // P0-1: после конца партии все сделки заблокированы.
+      expect(sold, 0, reason: 'P0-1: sellBusiness проверяет finished');
+      expect(raised, 0, reason: 'P0-1: raiseVenture проверяет finished');
+      expect(flipped, isFalse, reason: 'P0-1: startFlip проверяет finished');
+      expect(g.businesses.length, n, reason: 'P0-1: бизнес не пропал после финала');
+      expect(g.flipValue, 0, reason: 'P0-1: флип не запускается после финала');
+      expect(g.cash, cash, reason: 'P0-1: наличные не изменились после финала');
     });
 
-    test('БАГ-02: замороженные в флипе деньги не попадают в капитал и теряются при досрочном финале', () {
+    test('БАГ-02: деньги в флипе учитываются в капитале, при финале возвращаются со скидкой (P0-2)', () {
       final g = newGame(byIso('USA'), seed: 5);
       g.cash = g.homePrice * 2;
       final before = g.netWorth;
       final price = g.homePrice * Balance.dealsFlipDiscountShare;
       expect(g.startFlip(), isTrue);
+      final flip0 = g.flipValue;
       final after = g.netWorth;
-      print('QA БАГ-02: netWorth до флипа ${before.round()}, после ${after.round()}, '
-          'потеря ${(before - after).round()} (flipValue=${g.flipValue.round()} не учтён)');
-      expect(before - after, closeTo(price, 1), reason: 'флип уменьшает капитал на всю сумму покупки');
+      print('QA БАГ-02 (после P0-2): netWorth до флипа ${before.round()}, после ${after.round()} '
+          '(flipValue ${flip0.round()} учтён в капитале)');
+      expect(after, closeTo(before - price + flip0, 1),
+          reason: 'P0-2: cash −price, flipValue возвращается в капитал');
       g.finishVoluntary();
-      expect(g.netWorth, lessThan(before), reason: 'БАГ-02: при досрочном финале деньги флипа исчезают');
+      expect(g.flipValue, 0, reason: 'P0-2: при финале флип закрывается');
+      expect(g.netWorth, closeTo(before - price + flip0 * (1 - Balance.dealsFlipEarlyExitPct / 100), 1),
+          reason: 'P0-2: при досрочном финале деньги флипа возвращаются со скидкой, а не исчезают');
     });
 
-    test('БАГ-03: в классике свобода засчитывается при отрицательном денежном потоке (долги не в условии)', () {
+    test('БАГ-03: свобода в классике учитывает обслуживание долгов (P0-3)', () {
       final g = newGame(byIso('RUS'), seed: 4);
       g.deposit = 2000000;
-      g.mortgageDebt = 3000000; // 20% годовых = 50 000/мес процентов; ипотека не в лимите банкротства
+      g.mortgageDebt = 3000000; // 20% годовых = 50 000/мес процентов
       payday(g);
       payday(g);
       payday(g);
-      print('QA БАГ-03: finished=${g.finished} reason=${g.finishReason} passive=${g.passiveIncome.round()} '
+      print('QA БАГ-03 (после P0-3): finished=${g.finished} reason=${g.finishReason} passive=${g.passiveIncome.round()} '
           'expenses=${g.monthlyExpenses.round()} debtInterest=${g.debtInterestMonthly.round()} '
-          'monthlyNet=${g.monthlyNet.round()} stable=${g.stableMonths}');
-      expect(g.finished, isTrue);
-      expect(g.finishReason, 'freedom');
-      print('QA БАГ-03b: covered=${g.passiveIncome >= g.monthlyExpenses} '
-          'freedomTarget(exp)=${g.freedomTarget.round()} passive=${g.passiveIncome.round()}');
-      expect(g.monthlyNet, lessThan(0), reason: 'БАГ-03: победа при минусовом потоке');
+          'freedomTarget=${g.freedomTarget.round()} coveredMonths=${g.coveredMonths}');
+      // P0-3: цель включает проценты — пассив не покрывает цель, победы нет.
+      expect(g.finished, isFalse, reason: 'P0-3: свобода не засчитывается при минусовом потоке');
+      expect(g.freedomTarget, greaterThan(g.passiveIncome),
+          reason: 'P0-3: цель (расходы + платежи) больше пассивного дохода');
+      expect(g.monthlyNet, lessThan(0), reason: 'поток отрицательный: проценты съедают пассив');
     });
 
-    test('БАГ-04: продажа бизнеса (14× прибыли) дороже покупки при прокачанном навыке — печатный станок', () {
+    test('БАГ-04 (B-4): продажа бизнеса — не дороже 95% вложения, «печатный станок» закрыт', () {
       final ratios = <String, double>{};
       for (final kind in BusinessKind.values) {
         final g = newGame(byIso('USA'), seed: 7);
@@ -210,12 +218,16 @@ void main() {
               'выручка ${net.round()}, ×${(net / price).toStringAsFixed(2)}, действий: покупка 1, продажа 0');
         }
       }
-      print('QA БАГ-04: мультипликатор «купил→прокачал→продал» по видам: '
+      print('QA БАГ-04 (B-4): «купил→прокачал→продал» по видам: '
           '${ratriesToString(ratios)}');
-      expect(ratios.values.any((r) => r > 1.0), isTrue, reason: 'БАГ-04: есть виды с продажей дороже покупки');
+      final worst = ratios.values.reduce((a, b) => a > b ? a : b);
+      expect(worst, lessThanOrEqualTo(Balance.dealsBusinessSaleMaxShare + 0.01),
+          reason: 'B-4: цена продажи никогда не превышает 95% вложения');
+      expect(ratios.values.any((r) => r > 1.0), isFalse,
+          reason: 'B-4: «купил-продал» больше не прибылен без учёта риска');
     });
 
-    test('БАГ-05: пять венчурных раундов без затрат действия приносят больше, чем стоил бизнес', () {
+    test('БАГ-05: венчурные раунды из UI тратят действия, через событие — бесплатны (P0-1)', () {
       final g = newGame(byIso('USA'), seed: 8);
       g.cash = 1000000;
       final actions0 = g.actionsLeft;
@@ -223,81 +235,119 @@ void main() {
       g.buyBusiness(BusinessKind.repair);
       final b = g.businesses.single;
       g.skills[b.kind.skill] = Balance.skillMax;
-      final cash0 = g.cash;
       var total = 0.0;
+      var rounds = 0;
       for (var i = 0; i < 5; i++) {
-        total += g.raiseVenture();
+        final p = g.raiseVenture();
+        if (p <= 0) break;
+        total += p;
+        rounds++;
       }
-      print('QA БАГ-05: цена бизнеса ${price.round()}, привлечено ${total.round()} '
-          '(${(total / price).toStringAsFixed(2)}× цены), Δналичных ${(g.cash - cash0).round()}, '
-          'действий потрачено ${actions0 - g.actionsLeft} '
-          '(венчур — 0), доля инвестора ${(b.investorStake * 100).round()}%');
-      expect(g.actionsLeft, actions0 - 1, reason: 'БАГ-05: раунды не стоят действий (только покупка)');
-      expect(total, greaterThan(price * 0.5), reason: 'БАГ-05: 5 раундов ≈ 0.84 цены бизнеса без затрат действия');
+      print('QA БАГ-05 (после P0-1): цена ${price.round()}, привлечено ${total.round()} '
+          'за $rounds раундов (действий было $actions0, осталось ${g.actionsLeft}), '
+          'доля инвестора ${(b.investorStake * 100).round()}%');
+      expect(rounds, lessThan(5), reason: 'P0-1: лимит действий останавливает серию раундов');
+      expect(g.actionsLeft, 0, reason: 'P0-1: покупка + раунды израсходовали действия');
+      expect(g.actionsLeft, actions0 - 1 - rounds, reason: 'P0-1: каждый раунд из UI стоит действие');
+
+      // Через событие раунды бесплатны (viaEvent) — можно провести всю серию.
+      final g2 = newGame(byIso('USA'), seed: 8);
+      g2.cash = 1000000;
+      final a2 = g2.actionsLeft;
+      g2.buyBusiness(BusinessKind.repair);
+      var total2 = 0.0;
+      for (var i = 0; i < 5; i++) {
+        total2 += g2.raiseVenture(viaEvent: true);
+      }
+      print('QA БАГ-05 (событие): привлечено ${total2.round()} (${(total2 / price).toStringAsFixed(2)}× цены), '
+          'действий потрачено ${a2 - 1 - g2.actionsLeft}, доля инвестора ${(g2.businesses.single.investorStake * 100).round()}%');
+      expect(g2.businesses.single.investorStake, closeTo(1.0, 1e-9), reason: 'все5 раундов через событие прошли');
+      expect(g2.actionsLeft, a2 - 1, reason: 'P0-1: сделки событий бесплатны (только покупка тратит действие)');
+      expect(total2, greaterThan(price * 0.4), reason: 'B-3:5 раундов ≈0.4–0.5 цены бизнеса (оценка без двойного учёта цикла)');
     });
 
-    test('БАГ-06: флип — гарантированные +18% за 6 месяцев без риска, налога и действия', () {
+    test('БАГ-06 (B-6): флип — прибыль случайная, налог при выходе, кулдаун и лимит наличных', () {
       final g = newGame(byIso('USA'), seed: 9);
       g.cash = g.homePrice * 2;
       final price = g.homePrice * Balance.dealsFlipDiscountShare;
       final actions0 = g.actionsLeft;
       expect(g.startFlip(), isTrue);
+      expect(g.actionsLeft, actions0 - 1, reason: 'P0-1: флип из UI тратит действие');
+      // B-6: ожидаемая сумма — случайная (не ровно +18%), возможен убыток.
+      final expected = g.flipValue;
+      expect(expected, greaterThan(0));
+      expect(g.flipCost, closeTo(price, 0.01), reason: 'B-6: вложенная сумма сохранена для налога');
       for (var i = 0; i < Balance.dealsFlipHoldMonths; i++) {
         payday(g);
       }
-      final profit = g.flipValue == 0 ? price * Balance.dealsFlipProfitPct / 100 : 0;
-      print('QA БАГ-06: вложено ${price.round()}, доход ${profit.round()} '
-          '(${(profit / price * 100).toStringAsFixed(0)}% за 6 мес), действий потрачено ${actions0 - g.actionsLeft}, '
-          'налог на доход — 0');
-      expect(g.actionsLeft, actions0, reason: 'БАГ-06: флип не тратит действие');
-      expect(g.flipValue, 0);
+      print('QA БАГ-06 (B-6): вложено ${price.round()}, ожидалось ${expected.round()} '
+          '(риск: ×${(expected / price).toStringAsFixed(2)}), налог при выходе — в журнале');
+      expect(g.flipValue, 0, reason: 'B-6: по сроку флип закрыт');
+      expect(g.log.any((e) => e.text.contains('Флип продан')), isTrue);
+      // B-6: кулдаун — повторный вход сразу невозможен.
+      expect(g.startFlip(), isFalse, reason: 'B-6: кулдаун ${Balance.dealsFlipCooldownMonths} мес');
+      // B-6: лимит — не более 60% наличных.
+      final poor = newGame(byIso('USA'), seed: 9);
+      poor.cash = poor.homePrice * 1.1;
+      expect(poor.startFlip(), isFalse,
+          reason: 'B-6: флип ограничен ${((Balance.dealsFlipMaxCashShare * 100).round())}% наличных');
     });
 
-    test('БАГ-07: ипотека не гасит тело долга (только проценты)', () {
+    test('БАГ-07: ипотека гасит тело долга по аннуитету (P1-5)', () {
       final g = newGame(byIso('USA'), seed: 10);
       g.cash = g.homeBuyPrice * 2;
       g.buyHome();
+      expect(g.ownsHome, isTrue, reason: 'ипотека должна одобриться (взнос под PTI)');
+      expect(g.mortgagePayment, greaterThan(0), reason: 'аннуитет назначен');
+      expect(g.mortgageMonthsLeft, greaterThan(0), reason: 'срок назначен');
       final debt0 = g.mortgageDebt;
       for (var i = 0; i < 12; i++) {
         payday(g);
       }
-      print('QA БАГ-07: ипотека была ${debt0.round()}, через 12 мес ${g.mortgageDebt.round()} '
-          '(проценты уплачены, долг не уменьшается)');
-      expect(g.mortgageDebt, greaterThanOrEqualTo(debt0), reason: 'БАГ-07: тело долга не гасится');
+      print('QA БАГ-07 (после P1-5): ипотека была ${debt0.round()}, через 12 мес ${g.mortgageDebt.round()} '
+          '(платёж ${g.mortgagePayment.round()}, остаток срока ${g.mortgageMonthsLeft} мес)');
+      expect(g.mortgageDebt, lessThan(debt0), reason: 'P1-5: тело долга гасится аннуитетом');
     });
 
-    test('БАГ-08: капитал считает бизнес на полную стоимость даже при доле инвестора 100%', () {
+    test('БАГ-08: доля инвестора уменьшает стоимость бизнеса в капитале (P1-6)', () {
       final g = newGame(byIso('USA'), seed: 11);
       g.cash = 1000000;
       g.buyBusiness(BusinessKind.repair);
       final b = g.businesses.single;
       final worth = g.netWorth;
       for (var i = 0; i < 5; i++) {
-        g.raiseVenture();
+        g.raiseVenture(viaEvent: true);
       }
       expect(b.investorStake, closeTo(1.0, 1e-9));
       final worth2 = g.netWorth;
-      print('QA БАГ-08: бизнес продан на 100% инвестору, прибыль ${g.businessMonthlyIncome.round()}/мес, '
-          'но businessValue ${g.businessValue.round()} по-прежнему в капитале (Δкапитала ${ (worth2 - worth).round() })');
-      expect(g.businessValue, greaterThan(0));
+      print('QA БАГ-08 (после P1-6): бизнес продан на100% инвестору, прибыль ${g.businessMonthlyIncome.round()}/мес, '
+          'businessValue ${g.businessValue.round()} (Δкапитала ${(worth2 - worth).round()} — раунды принесли деньги на счёт)');
+      expect(g.businessValue, closeTo(0, 0.01), reason: 'P1-6: при доле инвестора100% стоимости в капитале нет');
       expect(g.businessMonthlyIncome, closeTo(0, 0.01));
     });
 
-    test('БАГ-09: «3 стабильных месяца» не требуют покрытия расходов — победа на следующий месяц после вклада', () {
+    test('БАГ-09: победа требует трёх покрытых месяцев, а не трёх любых (P0-4)', () {
       final g = newGame(byIso('RUS'), seed: 12);
-      // 5 месяцев живём в минус/в ноль без пассива — просрочек нет (хватает наличных)
+      // 5 месяцев живём без пассива — просрочек нет (хватает наличных), покрытия нет.
       for (var i = 0; i < 5; i++) {
         payday(g);
       }
       expect(g.freedom, isFalse);
       final stableBefore = g.stableMonths;
+      expect(g.coveredMonths, 0, reason: 'без пассива покрытых месяцев нет');
       g.deposit = 3000000; // мгновенно покрывает расходы
       payday(g);
-      print('QA БАГ-09: стабильных месяцев до вклада $stableBefore, покрытых расходов было 0; '
-          'свобода на ${g.month}-м месяце: ${g.finished && g.finishReason == 'freedom'}');
-      expect(g.finished, isTrue);
+      print('QA БАГ-09 (после P0-4): стабильных $stableBefore, покрытых после вклада ${g.coveredMonths}; '
+          'finished=${g.finished} reason=${g.finishReason}');
+      expect(g.finished, isFalse, reason: 'P0-4: покрыт только один месяц — победы ещё нет');
+      expect(g.coveredMonths, 1);
+      payday(g);
+      expect(g.finished, isFalse, reason: 'P0-4: покрыто два месяца из трёх');
+      payday(g);
+      expect(g.finished, isTrue, reason: 'P0-4: три покрытых месяца подряд → победа');
       expect(g.finishReason, 'freedom');
-      expect(g.freedomMonth, g.month, reason: 'покрыт только один месяц, а не три');
+      expect(g.freedomMonth, g.month, reason: 'победа ровно на третьем покрытом месяце');
+      expect(g.coveredMonths, 3);
     });
 
     test('ПРВ-10: КНДР — цель «выжить» достижима (золото покупается)', () {
@@ -338,23 +388,27 @@ void main() {
       g.actionsLeft = Balance.actionsPerMonth;
       g.buyRental(); // вторая квартира: агрегат rentalValue вырос уже после расчёта предложения
       final total = g.rentalValue;
+      final cashBefore = g.cash;
       rentalCard!.choices[0].apply(g);
-      print('QA БАГ-11: одна квартира ${one.round()}, с двумя ${total.round()} → после продажи '
-          'rentalValue ${g.rentalValue.round()}, наличные ${g.cash.round()} '
-          '(предложение считалось от меньшего агрегата, продано всё)');
+      final delta = g.cash - cashBefore;
+      print('QA БАГ-11 (после P1-7): одна квартира ${one.round()}, с двумя ${total.round()} → после продажи '
+          'rentalValue ${g.rentalValue.round()}, выручка ${delta.round()} '
+          '(оффер пересчитан от актуального агрегата)');
       expect(total, greaterThan(one), reason: 'вторая квартира куплена');
-      expect(g.rentalValue, 0, reason: 'БАГ-11: обнуляется весь агрегат аренды, а не одна квартира');
+      expect(g.rentalValue, 0, reason: 'продаётся весь агрегат аренды');
+      expect(delta, greaterThan(total), reason: 'P1-7: оффер пересчитан от актуального агрегата (не от старой суммы)');
     });
 
-    test('БАГ-15: startFlip работает в стране без рынка недвижимости (КНДР)', () {
+    test('БАГ-15: startFlip недоступен в стране без рынка недвижимости (КНДР) — P2-8', () {
       final g = newGame(byIso('PRK'), seed: 18);
       g.cash = 1000000;
       final ok = g.startFlip();
-      print('QA БАГ-15: PRK realEstate=${g.c.realEstate}, startFlip=$ok, flipValue=${g.flipValue.round()}');
-      expect(ok, isTrue, reason: 'БАГ-15: движок не проверяет c.realEstate в startFlip');
+      print('QA БАГ-15 (после P2-8): PRK realEstate=${g.c.realEstate}, startFlip=$ok, flipValue=${g.flipValue.round()}');
+      expect(ok, isFalse, reason: 'P2-8: в стране без рынка недвижимости флип не запускается');
+      expect(g.flipValue, 0);
     });
 
-    test('БАГ-16: оценка в венчуре зависит от фазы цикла — доля в 1.6× дороже на «Росте»', () {
+    test('БАГ-16 (B-3): оценка в венчуре зависит от фазы цикла лишь в пределах ±10%', () {
       final growth = newGame(byIso('USA'), seed: 19);
       growth.cash = 1000000;
       growth.buyBusiness(BusinessKind.repair);
@@ -365,38 +419,52 @@ void main() {
       bust.buyBusiness(BusinessKind.repair);
       bust.cyclePhase = 2; // Спад
       final b1 = bust.raiseVenture();
-      print('QA БАГ-16: венчур на «Росте» ${g1.round()} против «Спада» ${b1.round()} '
-          '(×${(g1 / b1).toStringAsFixed(2)}) при одинаковом бизнесе');
-      expect(g1 / b1, closeTo(Balance.cycleGrowthBusinessMult / Balance.cycleBustBusinessMult, 0.01));
+      final adjGrowth = 1 + (Balance.cycleGrowthBusinessMult - 1) * Balance.dealsVentureCycleFactor;
+      final adjBust = 1 + (Balance.cycleBustBusinessMult - 1) * Balance.dealsVentureCycleFactor;
+      print('QA БАГ-16 (B-3): венчур на «Росте» ${g1.round()} против «Спада» ${b1.round()} '
+          '(×${(g1 / b1).toStringAsFixed(2)}) при одинаковом бизнесе, ожидается ×${(adjGrowth / adjBust).toStringAsFixed(2)}');
+      expect(g1 / b1, closeTo(adjGrowth / adjBust, 0.01),
+          reason: 'B-3: разница по циклу — только через ventureCycleFactor (±10%), не ×1.6');
+      expect(g1 / b1, lessThan(1.3), reason: 'B-3: двойного учёта цикла больше нет');
     });
 
-    test('БАГ-17: деньги в активном флипе не видны в капитале', () {
+    test('БАГ-17: деньги в активном флипе видны в капитале (P0-2)', () {
       final g = newGame(byIso('USA'), seed: 20);
       g.cash = g.homePrice * 1.2;
       final worthBefore = g.netWorth;
       final price = g.homePrice * Balance.dealsFlipDiscountShare;
       g.startFlip();
-      print('QA БАГ-17: flipValue ${g.flipValue.round()}, капитал был ${worthBefore.round()} стал '
-          '${g.netWorth.round()} — занижение на ${(worthBefore - g.netWorth).round()} '
-          '(вложено ${price.round()}, на выходе ${g.flipValue.round()})');
-      expect(g.netWorth, closeTo(worthBefore - price, 1), reason: 'БАГ-17: флип вычитается из капитала целиком');
-      expect(worthBefore - g.netWorth, lessThan(g.flipValue), reason: 'будущая выручка флипа нигде не учтена');
+      print('QA БАГ-17 (после P0-2): flipValue ${g.flipValue.round()}, капитал был ${worthBefore.round()} стал '
+          '${g.netWorth.round()} (вложено ${price.round()}, учтено ${g.flipValue.round()})');
+      expect(g.netWorth, closeTo(worthBefore - price + g.flipValue, 1),
+          reason: 'P0-2: flipValue возвращается в капитал сразу после покупки');
+      expect(g.netWorth, greaterThan(worthBefore - price), reason: 'будущая выручка флипа учтена');
     });
 
-    test('БАГ-12: покупка на «дне» цикла + продажа покупателю рынка = арбитраж без риска', () {
+    test('БАГ-12 (B-5): покупка на «дне» — оффер рынка считается от рыночной цены, а не от вложенного', () {
       final g = newGame(byIso('USA'), seed: 15);
       g.cash = 2000000;
       g.cyclePhase = 3; // «Дно»: скидка 25%
       final price = g.rentalPrice;
       final base = g.homePrice;
       g.buyRental();
-      // минимальное предложение покупателя рынка — 1.12 от вложенного
-      final offer = g.rentalValue * 1.12;
-      print('QA БАГ-12: рынок ${base.round()}, куплено на дне за ${price.round()} '
-          '(${(price / base * 100).round()}% рынка), минимальное предложение ${offer.round()} '
-          '→ ${((offer - price) / price * 100).toStringAsFixed(0)}% прибыли без риска');
-      expect(price, lessThan(base));
-      expect(offer, greaterThan(price));
+      expect(price, lessThan(base), reason: 'дно даёт скидку к рынку');
+      expect(g.rentalCount, 1, reason: 'B-5: объекты считаются для рыночной оценки');
+      // B-5: оффер привязан к рынку (0.95–1.2 от homePrice), а не к вложенному.
+      // buildMarketCard() с вероятностью50% отдаёт карту покупателя — крутим rng до совпадения.
+      var card = g.buildMarketCard();
+      for (var i = 0; i < 12 && card.id != 'market_rental'; i++) {
+        card = g.buildMarketCard();
+      }
+      expect(card.id, 'market_rental', reason: 'B-5: карточка покупателя аренды сгенерирована');
+      expect(card.text, contains('рынок'), reason: 'B-5: оффер указан от рыночной цены');
+      expect(card.text, contains('Налог на прирост над рынком'), reason: 'B-5: налог считается от рыночной цены');
+      final offerMin = base * 0.95;
+      final offerMax = base * 1.2;
+      print('QA БАГ-12 (B-5): рынок ${base.round()}, куплено на дне за ${price.round()} '
+          '(${(price / base * 100).round()}% рынка), оффер теперь ${offerMin.round()}…${offerMax.round()} '
+          '(от рынка, не от вложенного ${g.rentalValue.round()})');
+      expect(g.rentalValue, closeTo(price, 0.01), reason: 'вложено по цене покупки');
     });
 
     test('БАГ-13: map-артефакты — study/rest/donate в классике и borrowCard вне expanded', () {
@@ -463,6 +531,81 @@ void main() {
       }
       print('QA БАЛАНС: всего побед $totalFreedom из ${kCountries.length * 6} партий');
       expect(totalFreedom, greaterThan(0), reason: 'умная политика должна позволять выигрывать');
+    });
+
+    test('БАЛАНС: метрика приёмки блока B — 36 мес, умная политика (§5 qa_v1.0)', () {
+      // Метрика §5: ≥4 победы в странах tier 1–2, ≥2 банкротства в tier 4,
+      // разброс «месяцев до победы» внутри одного tier ≤ 15 мес.
+      final winMonths = <int, Map<String, int>>{}; // tier → {iso: лучший месяц}
+      final winCountries = <int, Set<String>>{}; // tier → победившие страны
+      var tier4Bankrupts = 0;
+      final rows = <String>[];
+      for (final c in kCountries) {
+        var freedoms = 0, bankrupts = 0;
+        final months = <int>[];
+        for (var seed = 1; seed <= 6; seed++) {
+          final g = newGame(c, seed: seed);
+          var guard = 0;
+          while (!g.finished && g.month < 36 && guard < 6000) {
+            guard++;
+            if (g.boardCard != null) {
+              g.resolveBoardCard(g.boardCard!.choices.length - 1);
+              continue;
+            }
+            while (g.actionsLeft > 0) {
+              final rental = g.rentalPrice;
+              final biz = g.businessPriceOf(BusinessKind.vending);
+              if (c.realEstate && g.cash > rental * 1.05) {
+                g.buyRental();
+              } else if (g.businessAvailable && g.cash > biz * 1.05) {
+                g.buyBusiness(BusinessKind.vending);
+              } else if (g.cash > g.monthlyExpenses * 2) {
+                g.depositAdd(g.cash - g.monthlyExpenses);
+              } else {
+                break;
+              }
+            }
+            payday(g);
+          }
+          if (g.finishReason == 'freedom' || g.finishReason == 'survival') {
+            freedoms++;
+            months.add(g.freedomMonth);
+            winMonths.putIfAbsent(c.tier, () => {})[c.iso] =
+                math.min(winMonths[c.tier]?[c.iso] ?? 999, g.freedomMonth);
+            winCountries.putIfAbsent(c.tier, () => <String>{}).add(c.iso);
+          } else if (g.bankrupt) {
+            bankrupts++;
+            if (c.tier == 4) tier4Bankrupts++;
+          }
+        }
+        final mAvg = months.isEmpty
+            ? '—'
+            : (months.reduce((a, b) => a + b) / months.length).toStringAsFixed(0);
+        rows.add('${c.iso}(t${c.tier}): победа $freedoms/6 (сред. мес $mAvg), банкрот $bankrupts');
+      }
+      print('QA БАЛАНС (метрика приёмки,36 мес):');
+      for (final r in rows) {
+        print('   $r');
+      }
+      // ≥4 победы среди стран tier 1–2 (уникальные страны).
+      final t12 = <String>{
+        ...?winCountries[1],
+        ...?winCountries[2],
+      };
+      print('QA метрика: победившие страны tier1–2 — ${t12.length} (${t12.join(', ')}), '
+          'банкротства tier4 — $tier4Bankrupts');
+      expect(t12.length, greaterThanOrEqualTo(4),
+          reason: '§5: ≥4 победы среди стран tier 1–2 за36 мес');
+      expect(tier4Bankrupts, greaterThanOrEqualTo(2), reason: '§5: ≥2 банкротства в tier 4');
+      // Разброс месяцев до победы внутри одного tier ≤15 мес.
+      winMonths.forEach((tier, byIsoM) {
+        if (byIsoM.length < 2) return;
+        final vals = byIsoM.values.toList();
+        final spread = vals.reduce(math.max) - vals.reduce(math.min);
+        print('QA метрика: tier $tier — разброс ${byIsoM.entries.map((e) => '${e.key}:${e.value}м').join(', ')} = $spread мес');
+        expect(spread, lessThanOrEqualTo(15),
+            reason: '§5: разброс месяцев до победы внутри tier $tier ≤15 мес');
+      });
     });
 
     test('БАЛАНС: сравнение трёх стратегий (вклад / бизнес / аренда) — месяцы до свободы', () {
@@ -561,7 +704,7 @@ void main() {
       return tester.state(find.byType(GameScreen));
     }
 
-    testWidgets('UI: баннер рубежа 24 месяцев: есть, «Играть дальше» скрывает, «Подвести итоги» → quit', (tester) async {
+    testWidgets('UI: месячных ограничений нет — на рубеже 24 месяцев игра продолжается (B-2)', (tester) async {
       final st = await mount(tester);
       st.g.month = Balance.monthsTarget;
       // перерисовка через переключение вкладок
@@ -569,26 +712,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.textContaining('ДОСКА').last);
       await tester.pumpAndSettle();
-      expect(find.textContaining('МЕСЯЦА ПОЗАДИ'), findsOneWidget);
-      expect(find.text('ПОДВЕСТИ ИТОГИ'), findsOneWidget);
-      expect(find.text('ИГРАТЬ ДАЛЬШЕ'), findsOneWidget);
-      await tester.tap(find.text('ИГРАТЬ ДАЛЬШЕ'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('МЕСЯЦА ПОЗАДИ'), findsNothing, reason: 'баннер закрыт');
+      expect(find.textContaining('МЕСЯЦА ПОЗАДИ'), findsNothing, reason: 'B-2: баннер рубежа убран');
+      expect(find.text('ПОДВЕСТИ ИТОГИ'), findsNothing, reason: 'B-2: кнопки итогов по рубежу убраны');
+      expect(find.text('ИГРАТЬ ДАЛЬШЕ'), findsNothing);
+      expect(st.g.finished, isFalse, reason: 'B-2: партия не завершается по месяцам');
       expect(find.text('БРОСИТЬ КУБИК'), findsOneWidget, reason: 'ход доступен дальше');
-      // возвращаем баннер нельзя: повторного предложения нет (UX-замечание)
-      // второй заход: «Подвести итоги»
-      final st2 = await mount(tester);
-      st2.g.month = Balance.monthsTarget;
-      await tester.tap(find.textContaining('РЫНОК').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('ДОСКА').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('ПОДВЕСТИ ИТОГИ'));
-      await tester.pumpAndSettle();
-      expect(st2.g.finished, isTrue);
-      expect(st2.g.finishReason, 'quit');
-      print('QA UI: баннер рубежа работает; finishReason=${st2.g.finishReason} месяц=${st2.g.month}');
+      // Добровольный выход остаётся — в любой месяц (Дневник → «Завершить партию»).
+      st.g.finishVoluntary();
+      expect(st.g.finished, isTrue);
+      expect(st.g.finishReason, 'quit');
+      print('QA UI: месячное ограничение убрано; finishReason=${st.g.finishReason} месяц=${st.g.month}');
     });
 
     testWidgets('UI: при 0 действий кнопки рынка не объясняют причину (находка)', (tester) async {
@@ -643,23 +776,25 @@ void main() {
       print('QA UI: expanded — вкладка ОТЧЁТ работает (баланс, конверты, рейтинг)');
     });
 
-    testWidgets('UI: победа может произойти внутри действия (вклад) — финал должен показаться сразу', (tester) async {
+    testWidgets('UI: победа — финал показывается сразу в том же тике (серия покрытия собрана)', (tester) async {
       final st = await mount(tester);
       st.g.month = 4;
       st.g.stableMonths = Balance.baseFreedomStableMonths;
+      // P0-4: победу даёт серия покрытых месяцев; в реальной игре она собирается
+      // только на закрытии месяца, здесь засеиваем её для проверки UI-финала.
+      st.g.coveredMonths = Balance.baseFreedomStableMonths;
       st.g.cash = 1200000.0;
-      st.g.deposit = 2900000.0; // чуть ниже порога самопокрытия
+      st.g.deposit = 2900000.0; // пассив покрывает цель
       // переключаем вкладки, чтобы перерисовать рынок
       await tester.tap(find.textContaining('РЫНОК').last);
       await tester.pumpAndSettle();
       final passiveBefore = st.g.passiveIncome;
-      final exp = st.g.monthlyExpenses;
       await tester.tap(find.textContaining('ВКЛАД 25%').last);
       await tester.pumpAndSettle();
-      print('QA UI: пассив до ${passiveBefore.round()} против расходов ${exp.round()} · '
-          'после вклада: finished=${st.g.finished} reason=${st.g.finishReason} · '
+      print('QA UI: пассив до ${passiveBefore.round()} против цели ${st.g.freedomTarget.round()} · '
+          'после вклада: finished=${st.g.finished} reason=${st.g.finishReason} covered=${st.g.coveredMonths} · '
           'финал на экране=${find.textContaining('ФИНАНСОВАЯ').evaluate().isNotEmpty}');
-      expect(st.g.finished, isTrue, reason: 'вклад поднял пассив выше расходов → цель достигается сразу');
+      expect(st.g.finished, isTrue, reason: 'пассив покрыл цель при полной серии покрытия → цель достигается сразу');
       expect(find.textContaining('ФИНАНСОВАЯ'), findsWidgets, reason: 'UI обязан показать итог в том же тике');
     });
   });

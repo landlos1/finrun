@@ -24,7 +24,7 @@ class ResultView extends StatelessWidget {
             ? 'БАНКРОТСТВО'
             : quit
                 ? 'ВЫХОД ПО\nРЕШЕНИЮ ИГРОКА'
-                : '${g.monthsTarget} МЕСЯЦА\nПОЗАДИ');
+                : '${g.month} МЕСЯЦЕВ\nПОЗАДИ');
     final reached = g.freedomMonth > 0 ? g.freedomMonth : g.month;
     final String? subtitle = win
         ? (survival ? 'ПОДУШКА В ВАЛЮТЕ НА $reached-М МЕСЯЦЕ' : 'СВОБОДА НА $reached-М МЕСЯЦЕ')

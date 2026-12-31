@@ -196,11 +196,10 @@ flowchart TD
   `startingCash` (1.5× расходов), `depositRate`, пересчитанный `savingsRatePct`: CHE 3900/5850/1.75,
   USA 2500/3750/5.5, JPN 1450/2175/0.5, TUR 620/930/45, EGY 190/285/22, NGA 85/128/22, TKM 135/203/5,
   VEN 90/135/15, PRK 22/33/0, RUS 640/960/15, IND 250/375/6.5, CHN 590/885/2.0.
-- **Темп и горизонт:** `time.actionsPerMonth = 3`; `time.monthsTarget = 24`, `time.openEnded = 1`
-  (мягкий рубеж), `isTimeUp = !openEnded && month >= monthsTarget`; `finishTime()` — только с 24-го
-  месяца (`quit` в открытом горизонте, `time` в спринте); `finishVoluntary()` — `quit` в любой месяц;
-  UI: баннер 24-го месяца «Подвести итоги / Играть дальше», кнопка «Завершить партию» в «Дневнике»
-  (2 нажатия), финалы «ВЫХОД ПО РЕШЕНИЮ ИГРОКА» / «24 МЕСЯЦА ПОЗАДИ».
+- **Темп и горизонт:** `time.actionsPerMonth = 3`; месячных ограничений нет (B-2):
+  `time.monthsTarget = 24` — только счётчик (медаль «МЕСЯЦ N», тикер «МЕС N»), `isTimeUp` и
+  `finishTime()` удалены; `finishVoluntary()` — `quit` в любой месяц;
+  UI: кнопка «Завершить партию» в «Дневнике» (2 нажатия), финал «ВЫХОД ПО РЕШЕНИЮ ИГРОКА».
 - **Свобода:** единое правило `covered && stableMonths >= time.freedomStableMonths` (3) в классике и
   expanded; `stableMonths` ведётся в обоих режимах (классика: `overdueMonths == 0`; expanded: без
   просрочек), просрочка обнуляет; `freedomMonth` фиксирует месяц; `score.weights.time = 0`.
